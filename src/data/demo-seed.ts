@@ -6,7 +6,9 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
-import type { Member } from './types';
+import { REGULAR_HOURS, addDays, campusLocalToMs, weekdayOf } from '@/lib/hours';
+
+import type { Member, Visit } from './types';
 
 const FIRST = ['Jordan', 'Taylor', 'Morgan', 'Aaliyah', 'Malik', 'Jada', 'Isaiah', 'Kennedy', 'Xavier', 'Nia', 'Elijah', 'Imani', 'Caleb', 'Zuri', 'Marcus', 'Amara', 'Darius', 'Kiara', 'Jalen', 'Destiny'];
 const LAST = ['Smith', 'Brooks', 'Lee', 'Johnson', 'Williams', 'Davis', 'Harris', 'Robinson', 'Walker', 'Young', 'King', 'Wright', 'Green', 'Baker', 'Hill', 'Scott', 'Adams', 'Carter', 'Mitchell', 'Turner'];
@@ -52,4 +54,53 @@ export function buildDemoMembers(seed = 1891): Member[] {
       status: i === 2 ? 'expired' : 'active',
     } satisfies Member;
   });
+}
+
+/** Relative arrivals per campus hour: morning bump, lunch, big late-afternoon peak. */
+const ARRIVAL_CURVE: Record<number, number> = {
+  6: 0.35, 7: 0.6, 8: 0.5, 9: 0.35, 10: 0.35, 11: 0.5, 12: 0.65, 13: 0.5, 14: 0.45,
+  15: 0.7, 16: 1, 17: 1, 18: 0.9, 19: 0.75, 20: 0.55, 21: 0.4, 22: 0.25, 23: 0.12,
+};
+/** Sun … Sat */
+const WEEKDAY_FACTOR = [0.7, 1.1, 1, 1, 0.95, 0.75, 0.6];
+const PEAK_ARRIVALS_PER_HOUR = 52;
+
+export const DEMO_HISTORY_DAYS = 28;
+
+/**
+ * Four weeks of finished visits before `today` (a campus date), on the regular
+ * semester schedule, so the "usual busy times" chart has a realistic shape.
+ */
+export function buildDemoHistory(members: Member[], today: string, seed = 2027): Visit[] {
+  const rand = seededRandom(seed);
+  const visits: Visit[] = [];
+  for (let back = DEMO_HISTORY_DAYS; back >= 1; back--) {
+    const date = addDays(today, -back);
+    const weekday = weekdayOf(date);
+    const hours = REGULAR_HOURS[weekday];
+    if (!hours) continue;
+    const closeMs = campusLocalToMs(date, Math.min(hours.close, 24 * 60 - 1));
+    for (let minute = hours.open; minute < hours.close; minute += 60) {
+      const hour = Math.floor(minute / 60);
+      // Weekend days have short hours, so use a flatter curve for them.
+      const shape = weekday === 0 || weekday === 6 ? 0.75 : (ARRIVAL_CURVE[hour] ?? 0.3);
+      const expected = PEAK_ARRIVALS_PER_HOUR * WEEKDAY_FACTOR[weekday] * shape;
+      const arrivals = Math.max(0, Math.round(expected * (0.8 + rand() * 0.4)));
+      const hourStart = campusLocalToMs(date, minute);
+      for (let i = 0; i < arrivals; i++) {
+        const member = members[Math.floor(rand() * members.length)];
+        const checkedInAt = hourStart + Math.floor(rand() * 60) * 60_000;
+        if (checkedInAt >= closeMs) continue;
+        const stay = (40 + Math.floor(rand() * 60)) * 60_000; // 40–100 min
+        visits.push({
+          id: `h${visits.length + 1}`,
+          memberId: member.id,
+          checkedInAt,
+          checkedOutAt: Math.min(checkedInAt + stay, closeMs),
+          method: rand() < 0.6 ? 'app' : 'card',
+        });
+      }
+    }
+  }
+  return visits;
 }

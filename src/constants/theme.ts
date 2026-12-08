@@ -32,6 +32,9 @@ export const Colors = {
     tintFill: 'rgba(0,70,132,0.10)',
     successFill: 'rgba(36,138,61,0.12)',
     success: '#248A3D',
+    // Chart emphasis pair, validated with the dataviz palette script (≥3:1 vs surface, ΔE 25+).
+    chartEmphasis: Brand.blue,
+    chartMuted: '#8E8E93',
   },
   dark: {
     text: '#FFFFFF',
@@ -46,6 +49,8 @@ export const Colors = {
     tintFill: 'rgba(253,185,39,0.16)',
     successFill: 'rgba(48,209,88,0.16)',
     success: '#30D158',
+    chartEmphasis: Brand.gold,
+    chartMuted: '#7C7C80',
   },
 } as const;
 

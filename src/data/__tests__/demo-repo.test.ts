@@ -76,3 +76,24 @@ describe('DemoGymRepo scan-in', () => {
     expect(outcome).toMatchObject({ status: 'denied', message: 'The gym is closed right now.' });
   });
 });
+
+describe('DemoGymRepo busy times', () => {
+  it('builds four weeks of history with an afternoon peak', async () => {
+    const repo = new DemoGymRepo({ clock: () => START, gymOpen: () => true, initialCrowd: 0 });
+    const started = Date.now();
+    const tuesday = await repo.getBusyTimes(2);
+    expect(Date.now() - started).toBeLessThan(1000);
+
+    const at = (hour: number) => tuesday.find((h) => h.hour === hour)!.average;
+    expect(tuesday[0].hour).toBe(6);
+    expect(at(17)).toBeGreaterThan(at(7));
+    expect(at(17)).toBeGreaterThan(at(23));
+    expect(at(17)).toBeGreaterThan(40);
+    expect(at(17)).toBeLessThan(120);
+  });
+
+  it('keeps history out of the live count', async () => {
+    const repo = new DemoGymRepo({ clock: () => START, gymOpen: () => true, initialCrowd: 5 });
+    expect((await repo.getOccupancy()).count).toBe(5);
+  });
+});

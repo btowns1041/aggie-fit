@@ -1,3 +1,4 @@
+import type { BusyHour } from '@/lib/busy-times';
 import type { MemberStatus } from '@/lib/checkin';
 import type { CheckInMethod, ScanInput, ScanOutcome } from '@/lib/process-scan';
 
@@ -35,6 +36,8 @@ export interface GymRepo {
   getQrSecret(memberId: string): Promise<string>;
   getOpenVisit(memberId: string): Promise<Visit | null>;
   getOccupancy(): Promise<Occupancy>;
+  /** Average people inside per open hour of a weekday (0 = Sunday), from recent weeks. */
+  getBusyTimes(weekday: number): Promise<BusyHour[]>;
   processScan(input: ScanInput): Promise<ScanOutcome>;
   /** Called whenever check-ins change. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void;

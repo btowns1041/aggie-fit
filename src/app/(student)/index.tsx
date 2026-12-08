@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { BusyTimesChart } from '@/components/busy-times-chart';
 import { CrowdMeter } from '@/components/crowd-meter';
 import { PressableScale } from '@/components/motion';
 import { ThemedText } from '@/components/themed-text';
@@ -96,6 +97,8 @@ export default function TodayScreen() {
       </Section>
 
       <CrowdMeter occupancy={occupancy} />
+
+      <BusyTimesChart liveCount={occupancy?.count ?? null} />
     </Screen>
   );
 }

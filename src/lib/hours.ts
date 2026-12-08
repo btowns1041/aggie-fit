@@ -71,9 +71,12 @@ export type CampusTime = { date: string; weekday: number; minutes: number };
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+// Building a DateTimeFormat is expensive; reuse one.
+let campusFormatter: Intl.DateTimeFormat | null = null;
+
 /** Converts an instant to campus-local date, weekday and minutes after midnight. */
 export function toCampusTime(nowMs: number): CampusTime {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  campusFormatter ??= new Intl.DateTimeFormat('en-US', {
     timeZone: CAMPUS_TIME_ZONE,
     year: 'numeric',
     month: '2-digit',
@@ -82,7 +85,8 @@ export function toCampusTime(nowMs: number): CampusTime {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
-  }).formatToParts(new Date(nowMs));
+  });
+  const parts = campusFormatter.formatToParts(new Date(nowMs));
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? '';
   return {
@@ -90,6 +94,30 @@ export function toCampusTime(nowMs: number): CampusTime {
     weekday: WEEKDAYS.indexOf(get('weekday')),
     minutes: Number(get('hour')) * 60 + Number(get('minute')),
   };
+}
+
+/** Adds whole days to a YYYY-MM-DD date. */
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+export function weekdayOf(date: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+/** The instant a campus-local date and time happens (Eastern is UTC-5 or UTC-4). */
+export function campusLocalToMs(date: string, minutes: number): number {
+  const [y, m, d] = date.split('-').map(Number);
+  const asUtc = Date.UTC(y, m - 1, d, 0, minutes);
+  for (const offsetHours of [5, 4]) {
+    const candidate = asUtc + offsetHours * 3_600_000;
+    const local = toCampusTime(candidate);
+    if (local.date === date && local.minutes === minutes) return candidate;
+  }
+  // A time skipped by the spring-forward DST jump: use the standard offset.
+  return asUtc + 5 * 3_600_000;
 }
 
 export function hoursForDate(date: string, weekday: number): {

@@ -17,7 +17,7 @@ npx expo start            # press w for web, i for iOS simulator, a for Android
 
 ## Demo script (2 minutes)
 
-1. **Welcome:** pick **Jordan Smith**. The home screen shows today's real Campus Rec hours and the live crowd meter.
+1. **Welcome:** pick **Jordan Smith**. The home screen shows today's real Campus Rec hours, the live crowd meter, and **Usual busy times**: average crowd by hour from 4 weeks of (simulated) check-ins, with today's live count compared to normal. Tap a bar, switch days, or show it as a list.
 2. **My Card:** the QR code changes every 30 s. A screenshot stops working, so members can't share it.
 3. **Kiosk:** hold Jordan's code up to the camera, or tap **Jordan's phone**. The kiosk shows green "Welcome, Jordan!" and the count goes up by one.
 4. Tap **Taylor's card**: the physical-card path.
@@ -58,10 +58,10 @@ Follows Apple's fluid-interface and typography guidance (the `apple-design` skil
 ```
 src/app/            screens (Expo Router)
   index.tsx           welcome / demo sign-in
-  (student)/          Home (status, crowd meter) and My Card (rotating QR)
+  (student)/          Home (status, crowd meter, busy times) and My Card (rotating QR)
   kiosk.tsx           front-desk scanner
 src/data/           GymRepo interface, in-memory demo backend, React context
-src/lib/            check-in rules (shared with the Edge Function)
+src/lib/            check-in rules (shared with the Edge Function), hours, busy-times math
 supabase/
   migrations/         Postgres schema + row-level security
   functions/check-in/ Edge Function the kiosk calls in production
@@ -70,7 +70,7 @@ supabase/
 ## Checks
 
 ```bash
-npm test             # 47 unit tests
+npm test             # 62 unit tests
 npm run typecheck
 npm run lint
 ```
@@ -85,6 +85,8 @@ npx supabase start                     # needs Docker running
 npx supabase db reset                  # applies supabase/migrations
 npx supabase functions serve check-in
 ```
+
+The second migration adds `busy_times(weekday)` (averages only; no individual check-ins leave the database) and a `pg_cron` job that runs the auto check-out every 5 minutes.
 
 Still to build: the `SupabaseGymRepo`, real sign-in (NCAT email or Microsoft SSO), and a seed script.
 
@@ -103,7 +105,7 @@ Still to build: the `SupabaseGymRepo`, real sign-in (NCAT email or Microsoft SSO
 | 0. Setup, theme | ✅ |
 | 1. Schema, row-level security | ✅ written, not deployed |
 | 2. Scan-in (QR, card, manual, kiosk) | ✅ demo mode; Supabase repo pending |
-| 3. Crowd meter + busy-hours chart | ⏳ live meter done, chart pending |
+| 3. Crowd meter + busy-hours chart | ✅ demo mode; SQL written, not run |
 | 4. Classes & booking | ⏳ |
 | 5. Workout tracker | ⏳ |
 | 6. Staff dashboard (web) | ⏳ |

@@ -1,8 +1,9 @@
-import { isGymOpen } from '@/lib/hours';
+import { busyTimes, type BusyHour } from '@/lib/busy-times';
+import { isGymOpen, toCampusTime } from '@/lib/hours';
 import { countOccupancy } from '@/lib/occupancy';
 import { describeOutcome, resolveScan, type ScanInput, type ScanLookup, type ScanOutcome } from '@/lib/process-scan';
 
-import { buildDemoMembers, demoQrSecret, seededRandom } from './demo-seed';
+import { buildDemoHistory, buildDemoMembers, demoQrSecret, seededRandom } from './demo-seed';
 import type { GymRepo, Member, Occupancy, Visit } from './types';
 
 export const DEMO_CAPACITY = 120;
@@ -13,6 +14,8 @@ type Options = {
   gymOpen?: (nowMs: number) => boolean;
   /** How many people are already inside when the demo starts. */
   initialCrowd?: number;
+  /** Generate four weeks of past visits for the busy-times chart. */
+  withHistory?: boolean;
 };
 
 /** In-memory backend for the pitch demo. State resets when the app reloads. */
@@ -24,11 +27,13 @@ export class DemoGymRepo implements GymRepo {
   private readonly clock: () => number;
   private readonly gymOpen: (nowMs: number) => boolean;
   private nextVisitId = 1;
+  private readonly busyCache = new Map<number, BusyHour[]>();
 
-  constructor({ clock = Date.now, gymOpen = isGymOpen, initialCrowd = 42 }: Options = {}) {
+  constructor({ clock = Date.now, gymOpen = isGymOpen, initialCrowd = 42, withHistory = true }: Options = {}) {
     this.clock = clock;
     this.gymOpen = gymOpen;
     this.members = buildDemoMembers();
+    if (withHistory) this.visits.push(...buildDemoHistory(this.members, toCampusTime(clock()).date));
     this.seedCrowd(initialCrowd);
   }
 
@@ -79,6 +84,16 @@ export class DemoGymRepo implements GymRepo {
 
   async getOccupancy(): Promise<Occupancy> {
     return { count: countOccupancy(this.visits, this.clock()), capacity: DEMO_CAPACITY };
+  }
+
+  async getBusyTimes(weekday: number): Promise<BusyHour[]> {
+    // History doesn't change while the app runs, and today is excluded, so cache per weekday.
+    let result = this.busyCache.get(weekday);
+    if (!result) {
+      result = busyTimes(this.visits, weekday, toCampusTime(this.clock()).date);
+      this.busyCache.set(weekday, result);
+    }
+    return result;
   }
 
   async processScan(input: ScanInput): Promise<ScanOutcome> {
