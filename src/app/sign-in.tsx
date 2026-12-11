@@ -119,7 +119,7 @@ function EmailCodeForm({ onError }: { onError: (message: string | null) => void 
   if (sentTo) {
     return (
       <Section header="Enter your code" footer={`We emailed a code to ${sentTo}. It expires in an hour.`}>
-        <SectionBody style={{ gap: Spacing.three }}>
+        <SectionBody>
           <TextInput
             value={code}
             onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 10))}
@@ -150,7 +150,7 @@ function EmailCodeForm({ onError }: { onError: (message: string | null) => void 
 
   return (
     <Section header="Or get a code by email" footer="Only @ncat.edu and @aggies.ncat.edu addresses.">
-      <SectionBody style={{ gap: Spacing.three }}>
+      <SectionBody>
         <TextInput
           value={email}
           onChangeText={setEmail}
@@ -186,7 +186,7 @@ function ClaimProblem({ auth }: { auth: ClaimError }) {
   return (
     <Screen title="Aggie Fit" overline="N.C. A&T Campus Recreation">
       <Section footer="Questions? Ask at the Campus Rec front desk.">
-        <SectionBody style={{ gap: Spacing.three }}>
+        <SectionBody>
           <View style={styles.row} accessibilityRole="alert">
             <Icon
               name={{ ios: 'person.crop.circle.badge.exclamationmark', android: 'person_off', web: 'person_off' }}

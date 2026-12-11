@@ -78,7 +78,7 @@ export default function TodayScreen() {
         </View>
       ) : (
         <Section>
-          <SectionBody style={{ gap: Spacing.three }}>
+          <SectionBody>
             <View style={styles.readyRow}>
               <IconTile name={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }} background={Brand.blue} />
               <View style={{ flex: 1 }}>

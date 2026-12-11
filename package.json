@@ -58,7 +58,7 @@
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/supabase/",
-      "/.claude/"
+      "<rootDir>/.claude/"
     ],
     "transformIgnorePatterns": [
       "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@noble|react-native-qrcode-svg|react-native-svg))"
