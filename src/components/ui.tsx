@@ -94,23 +94,47 @@ export function Section({
   );
 }
 
-/** A plain padded block inside a Section. */
+/** A plain padded block inside a Section. Children are spaced like a stack (Spacing.three). */
 export function SectionBody({ children, style }: { children: ReactNode; style?: ViewStyle }) {
   return <View style={[styles.body, style]}>{children}</View>;
 }
 
-type RowProps = {
+type RowContentProps = {
   title: string;
   subtitle?: string;
   leading?: ReactNode;
   trailing?: ReactNode;
-  onPress?: () => void;
+};
+
+/** A row that only shows information. */
+type StaticRowProps = RowContentProps & {
+  onPress?: undefined;
+  chevron?: never;
+  accessibilityLabel?: never;
+};
+
+/** A row that does something when tapped. */
+type PressableRowProps = RowContentProps & {
+  onPress: () => void;
+  /** Spoken instead of the title. */
   accessibilityLabel?: string;
   /** Shows a chevron: this row navigates somewhere. */
   chevron?: boolean;
 };
 
-export function ListRow({ title, subtitle, leading, trailing, onPress, accessibilityLabel, chevron }: RowProps) {
+/**
+ * One row in a Section. Chevrons and accessibility labels only exist on rows
+ * that can be tapped, so a static row can't promise navigation it doesn't do.
+ */
+export function ListRow({
+  title,
+  subtitle,
+  leading,
+  trailing,
+  onPress,
+  accessibilityLabel,
+  chevron,
+}: StaticRowProps | PressableRowProps) {
   const theme = useTheme();
   const content = (
     <View style={styles.row}>
@@ -223,7 +247,7 @@ const styles = StyleSheet.create({
   sectionFooter: { paddingHorizontal: Spacing.three },
   group: { borderRadius: Radius.row, overflow: 'hidden' },
   separator: { height: StyleSheet.hairlineWidth },
-  body: { padding: Spacing.three, gap: Spacing.two },
+  body: { padding: Spacing.three, gap: Spacing.three },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

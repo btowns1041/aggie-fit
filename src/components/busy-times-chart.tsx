@@ -11,7 +11,6 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSprin
 import { Springs } from '@/components/motion';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Section, SectionBody } from '@/components/ui';
-import { Spacing } from '@/constants/theme';
 import { useSession } from '@/data/repo-context';
 import { useTheme } from '@/hooks/use-theme';
 import { compareToUsual, longHour, shortHour, type BusyHour } from '@/lib/busy-times';
@@ -82,7 +81,7 @@ export function BusyTimesChart({ liveCount }: Props) {
     <Section
       header="Usual busy times"
       footer="Average number of people inside, from the last 4 weeks of check-ins. Tap a bar to see that hour.">
-      <SectionBody style={{ gap: Spacing.three }}>
+      <SectionBody>
         {/* Filter first, above what it scopes. */}
         <View style={[styles.segmented, { backgroundColor: theme.fill }]} accessibilityRole="tablist">
           {DAYS.map((day, i) => {
@@ -180,8 +179,6 @@ export function BusyTimesChart({ liveCount }: Props) {
                       hour={d}
                       max={max}
                       emphasized={d.hour === activeHour}
-                      emphasisColor={theme.chartEmphasis}
-                      mutedColor={theme.chartMuted}
                       onSelect={() => setSelected(d.hour)}
                     />
                   ))}
@@ -225,13 +222,12 @@ type ColumnProps = {
   hour: BusyHour;
   max: number;
   emphasized: boolean;
-  emphasisColor: string;
-  mutedColor: string;
   onSelect: () => void;
 };
 
 /** One hour. The whole column slot is the hit target, not just the painted bar. */
-function Column({ hour, max, emphasized, emphasisColor, mutedColor, onSelect }: ColumnProps) {
+function Column({ hour, max, emphasized, onSelect }: ColumnProps) {
+  const theme = useTheme();
   const reduceMotion = useReducedMotion();
   const height = useSharedValue(0);
   const target = Math.max(2, (hour.average / max) * PLOT_HEIGHT);
@@ -252,7 +248,7 @@ function Column({ hour, max, emphasized, emphasisColor, mutedColor, onSelect }: 
       accessibilityRole="button"
       accessibilityLabel={`${longHour(hour.hour)}, usually ${people(hour.average)}`}
       accessibilityState={{ selected: emphasized }}>
-      <Animated.View style={[styles.bar, { backgroundColor: emphasized ? emphasisColor : mutedColor }, barStyle]} />
+      <Animated.View style={[styles.bar, { backgroundColor: emphasized ? theme.chartEmphasis : theme.chartMuted }, barStyle]} />
     </Pressable>
   );
 }

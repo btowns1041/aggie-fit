@@ -31,7 +31,7 @@ export function CrowdMeter({ occupancy }: { occupancy: Occupancy | null }) {
 
   return (
     <Section header="How busy is it" footer={occupancy ? `${occupancy.count} people inside · updates live` : undefined}>
-      <SectionBody style={{ gap: Spacing.three }}>
+      <SectionBody>
         <View style={styles.row}>
           <ThemedText type="title1" style={{ color: crowd ? LEVEL_COLORS[crowd.level] : theme.textTertiary }}>
             {crowd?.level ?? '—'}
