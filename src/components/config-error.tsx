@@ -12,7 +12,7 @@ export function ConfigErrorScreen({ problem, fix }: { problem: string; fix: stri
   return (
     <Screen title="Aggie Fit" overline="Setup needed">
       <Section footer="This message is for whoever built the app. No student data was loaded.">
-        <SectionBody style={{ gap: Spacing.three }}>
+        <SectionBody>
           <View style={styles.row} accessibilityRole="alert">
             <Icon name={{ ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }} size={28} color={Brand.warning} />
             <ThemedText type="headline" style={{ flex: 1 }}>
