@@ -50,6 +50,7 @@ back, and it builds its own data, so the seed doesn't affect results.
 | 006-class-session-counts | Counts, the 14-day cap, members only |
 | 007-busy-times | A known dataset whose expected numbers come from `src/lib/busy-times.ts` |
 | 008-hardening | Checks across the whole schema: empty `search_path` on every security definer function, no `anon` execute, RLS on every table, no `using (true)`, the sign-up hook |
+| 009-member-gaps | Suspended and expired members get no QR secret and can't reset it; `my_waitlist_positions()` returns only the caller's own places |
 
 `000-setup.sql` creates an always-allow `public.rate_limit_hit` only if the
 real one (from `20261211000000_scan_hardening.sql`) isn't there.
@@ -67,19 +68,26 @@ the signed-in account with `status = 'active'` (`public.is_member()`).
 | `members` | no | no | own row | read all; edit names, card barcode, photo | everything, incl. insert/delete, role, status, email, Banner ID, account link |
 | `check_ins` | no | no | own | read all | read all |
 | `bookings` | no | no | own (changes only via functions) | read all | read all |
-| `member_qr_secrets` | no | no | own | own | own |
+| `member_qr_secrets` | no | no | own (active only) | own (active only) | own (active only) |
 | Workouts | no | no | own | own | own |
 | Classes / sessions management | no | no | no | yes | yes |
 | `facility_settings` update | no | no | no | yes (audited) | yes (audited) |
 | `audit_log` | no | no | no | no | read only |
-| `busy_times`, `class_session_counts`, `book_class` | no | refused (`not_member`) | yes | yes | yes |
+| `busy_times`, `class_session_counts`, `book_class`, `my_waitlist_positions` | no | refused (`not_member`) | yes | yes | yes |
 | `claim_member()` | no | yes | yes (returns own id) | yes | yes |
 
 Notes:
 
 - Suspended or expired members are not members: they see their own row,
-  check-ins and bookings, but none of the shared data.
-- Check-ins are written only by the `check-in` Edge Function (service role).
+  check-ins and bookings, but none of the shared data. They can't read or
+  reset their QR secret, so the app shows "see the front desk" instead of a
+  check-in code (staff can still reset it for them).
+- `my_waitlist_positions(session_ids uuid[])` returns `(session_id, position)`
+  only for sessions where the caller is waitlisted, at most 100 ids per call.
+  RLS hides other members' bookings, so the app can't count the line itself.
+- Check-ins are written only by the `check-in` Edge Function, with the
+  project's secret API key (`sb_secret_…`, which bypasses RLS like the legacy
+  service role). See `functions/check-in/keys.ts`.
 - Nobody can write `audit_log` directly, not even the service role. Triggers
   on `members` and `facility_settings` record who changed what (auth user,
   member, JWT role), the old and new values, and when.

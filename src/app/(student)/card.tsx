@@ -8,6 +8,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Button, Icon, Screen } from '@/components/ui';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useOpenVisit, useSession } from '@/data/repo-context';
+import { membershipBlock, MembershipInactiveError, type MembershipBlock } from '@/lib/membership';
 import { createQrToken, QR_WINDOW_SECONDS, secondsUntilRotation, windowFor } from '@/lib/qr-token';
 
 /** A Wallet-style pass with a rotating, signed QR code. Never shows the full Banner ID. */
@@ -17,6 +18,10 @@ export default function CheckInScreen() {
   const visit = useOpenVisit(member?.id);
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // G-02: a suspended or expired member gets no code. The status from sign-in
+  // decides first; the database refusing the secret (status changed since) also counts.
+  const [refused, setRefused] = useState<MembershipBlock | null>(null);
+  const block = (member && membershipBlock(member.status)) ?? refused;
   const [now, setNow] = useState(() => Date.now());
   const remaining = useSharedValue(1);
   // S-11: reset the QR secret, e.g. after someone saw or photographed the code.
@@ -24,11 +29,14 @@ export default function CheckInScreen() {
   const [resetNote, setResetNote] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!member) return;
+    if (!member || membershipBlock(member.status)) return;
     repo
       .getQrSecret(member.id)
       .then(setSecret)
-      .catch(() => setError('Couldn’t load your code. Check your connection and try again.'));
+      .catch((e: unknown) => {
+        if (e instanceof MembershipInactiveError) setRefused(membershipBlock(e.status));
+        else setError('Couldn’t load your code. Check your connection and try again.');
+      });
   }, [repo, member]);
 
   const resetCode = async () => {
@@ -69,6 +77,34 @@ export default function CheckInScreen() {
   const barStyle = useAnimatedStyle(() => ({ transform: [{ scaleX: remaining.get() }] }));
 
   if (!member) return null;
+
+  if (block) {
+    return (
+      <Screen title="Check-In" overline="Aggie OneCard" underTabBar>
+        <View style={styles.pass} accessible accessibilityLabel={`${block.title}. ${block.message}`}>
+          <View style={styles.passHeader}>
+            <View style={{ flex: 1 }}>
+              <ThemedText type="overline" style={{ color: Brand.gold }}>
+                N.C. A&T Campus Rec
+              </ThemedText>
+              <ThemedText type="title2" style={{ color: Brand.white }}>
+                {member.firstName} {member.lastName}
+              </ThemedText>
+            </View>
+          </View>
+          <View style={styles.blocked}>
+            <Icon name={{ ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }} size={44} color={Brand.gold} />
+            <ThemedText type="title3" style={{ color: Brand.white, textAlign: 'center' }}>
+              {block.title}
+            </ThemedText>
+            <ThemedText type="subheadline" style={[styles.passMeta, { textAlign: 'center' }]}>
+              {block.message}
+            </ThemedText>
+          </View>
+        </View>
+      </Screen>
+    );
+  }
 
   return (
     <Screen title="Check-In" overline="Aggie OneCard" underTabBar>
@@ -199,6 +235,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  blocked: { alignItems: 'center', gap: Spacing.two, paddingVertical: Spacing.four },
   timer: { gap: Spacing.two, alignItems: 'center' },
   track: { alignSelf: 'stretch', height: 4, borderRadius: Radius.pill, backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
   // Full width, scaled from the left edge; the track's rounded clip shapes the ends.

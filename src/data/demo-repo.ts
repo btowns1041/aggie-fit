@@ -10,6 +10,7 @@ import {
 } from '@/lib/booking';
 import { busyTimes, type BusyHour } from '@/lib/busy-times';
 import { isGymOpen, toCampusTime } from '@/lib/hours';
+import { MembershipInactiveError } from '@/lib/membership';
 import { countOccupancy } from '@/lib/occupancy';
 import {
   describeOutcome,
@@ -175,7 +176,10 @@ export class DemoGymRepo implements GymRepo {
     return this.members.find((m) => m.id === id) ?? null;
   }
 
+  /** Like the member_qr_secrets policy: only an active member gets a code. */
   async getQrSecret(memberId: string) {
+    const member = this.members.find((m) => m.id === memberId);
+    if (member && member.status !== 'active') throw new MembershipInactiveError(member.status);
     return this.secretFor(memberId);
   }
 
@@ -190,6 +194,15 @@ export class DemoGymRepo implements GymRepo {
   }
 
   async unlockManualEntry(pin: string) {
+    return this.checkStaffPin(pin);
+  }
+
+  /** Same PIN and the same guess limit as manual entry: one counter for both. */
+  async authorizeKioskExit(pin: string) {
+    return this.checkStaffPin(pin);
+  }
+
+  private checkStaffPin(pin: string) {
     const attempt = this.limiter.hit(`unlock:${DEMO_SCANNER}`, MANUAL_RATE_LIMIT.limit, MANUAL_RATE_LIMIT.windowSeconds * 1000, this.clock());
     return attempt.ok && pin === DEMO_STAFF_PIN;
   }

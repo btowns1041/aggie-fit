@@ -8,6 +8,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { BOOKING_DENY_MESSAGES, type ClassSession } from '@/lib/booking';
 import { openHoursFor, type BusyHour } from '@/lib/busy-times';
 import { addDays, campusLocalToMs } from '@/lib/hours';
+import { MembershipInactiveError } from '@/lib/membership';
 import { countOccupancy } from '@/lib/occupancy';
 import type { CheckInMethod, ScanInput, ScanOutcome } from '@/lib/process-scan';
 import type { AppSupabaseClient } from '@/lib/supabase';
@@ -146,6 +147,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const DAY_MS = 24 * 60 * 60_000;
 /** class_session_counts() refuses ranges longer than this. */
 const COUNTS_MAX_RANGE_MS = 14 * DAY_MS;
+/** my_waitlist_positions() refuses more session ids than this per call. */
+const WAITLIST_BATCH = 100;
 
 const classTime = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -218,11 +221,6 @@ export class SupabaseGymRepo implements GymRepo {
   private channel: RealtimeChannel | null = null;
   private readonly clock: () => number;
   private lastOccupancy = 0;
-  /**
-   * Waitlist places from book_class(). Students can't read other people's
-   * bookings, so this is the only place the app learns its position.
-   */
-  private readonly waitlistPositions = new Map<string, number>();
 
   constructor(
     readonly client: AppSupabaseClient,
@@ -302,7 +300,6 @@ export class SupabaseGymRepo implements GymRepo {
   async signOut(): Promise<void> {
     const { error } = await this.client.auth.signOut();
     if (error) await this.client.auth.signOut({ scope: 'local' });
-    this.waitlistPositions.clear();
   }
 
   async getQrSecret(memberId: string): Promise<string> {
@@ -313,8 +310,11 @@ export class SupabaseGymRepo implements GymRepo {
         .eq('member_id', memberId)
         .maybeSingle<{ secret: string }>(),
     );
-    if (!row) throw new Error('No check-in code for this member.');
-    return row.secret;
+    if (row) return row.secret;
+    // RLS hides the secret from a member who isn't active (G-02): say why.
+    const member = await this.getMember(memberId);
+    if (member && member.status !== 'active') throw new MembershipInactiveError(member.status);
+    throw new Error('No check-in code for this member.');
   }
 
   /** public.rotate_qr_secret(): members reset their own code; staff and admins anyone's (S-11). */
@@ -328,6 +328,18 @@ export class SupabaseGymRepo implements GymRepo {
    * same rule server-side, so this only decides what the kiosk shows.
    */
   async unlockManualEntry(_pin: string): Promise<boolean> {
+    return this.isActiveStaff();
+  }
+
+  /**
+   * Supabase mode has no PIN: only a staff or admin session may leave the
+   * kiosk. A kiosk account stays on the scanner (it has nowhere else to go).
+   */
+  async authorizeKioskExit(_pin: string): Promise<boolean> {
+    return this.isActiveStaff();
+  }
+
+  private async isActiveStaff(): Promise<boolean> {
     try {
       const { data, error } = await this.client.auth.getUser();
       if (error || !data.user) return false;
@@ -427,7 +439,28 @@ export class SupabaseGymRepo implements GymRepo {
     return counts;
   }
 
-  private view(session: ClassSession, counts: Map<string, CountRow>, own: OwnBookingRow | undefined): ScheduledClass {
+  /**
+   * The member's own waitlist places, from my_waitlist_positions() (G-04).
+   * RLS hides other members' bookings, so the database counts the line.
+   */
+  private async waitlistPositions(own: OwnBookingRow[]): Promise<Map<string, number>> {
+    const waiting = own.filter((b) => b.status === 'waitlisted').map((b) => b.session_id);
+    const positions = new Map<string, number>();
+    for (let i = 0; i < waiting.length; i += WAITLIST_BATCH) {
+      const rows = check(
+        await this.client.rpc('my_waitlist_positions', { p_session_ids: waiting.slice(i, i + WAITLIST_BATCH) }),
+      ) as { session_id: string; position: number }[] | null;
+      for (const row of rows ?? []) positions.set(row.session_id, Number(row.position));
+    }
+    return positions;
+  }
+
+  private view(
+    session: ClassSession,
+    counts: Map<string, CountRow>,
+    own: OwnBookingRow | undefined,
+    positions: Map<string, number>,
+  ): ScheduledClass {
     const count = counts.get(session.id);
     return {
       ...session,
@@ -436,7 +469,7 @@ export class SupabaseGymRepo implements GymRepo {
       mine: own
         ? {
             status: own.status,
-            position: own.status === 'waitlisted' ? (this.waitlistPositions.get(session.id) ?? null) : null,
+            position: own.status === 'waitlisted' ? (positions.get(session.id) ?? null) : null,
           }
         : null,
     };
@@ -472,7 +505,8 @@ export class SupabaseGymRepo implements GymRepo {
       ) as OwnBookingRow[] | null;
       for (const row of rows ?? []) own.set(row.session_id, row);
     }
-    return sessions.map((s) => this.view(s, counts, own.get(s.id)));
+    const positions = await this.waitlistPositions([...own.values()]);
+    return sessions.map((s) => this.view(s, counts, own.get(s.id), positions));
   }
 
   async getMyClasses(memberId: string): Promise<ScheduledClass[]> {
@@ -492,8 +526,11 @@ export class SupabaseGymRepo implements GymRepo {
       .sort((a, b) => a.session.startsAt - b.session.startsAt);
     if (mine.length === 0) return [];
 
-    const counts = await this.countsBetween(mine[0].session.startsAt, mine[mine.length - 1].session.startsAt + 1);
-    return mine.map(({ session, own }) => this.view(session, counts, own));
+    const [counts, positions] = await Promise.all([
+      this.countsBetween(mine[0].session.startsAt, mine[mine.length - 1].session.startsAt + 1),
+      this.waitlistPositions(mine.map((m) => m.own)),
+    ]);
+    return mine.map(({ session, own }) => this.view(session, counts, own, positions));
   }
 
   private async sessionLabel(sessionId: string): Promise<{ name: string; when: string } | null> {
@@ -513,8 +550,6 @@ export class SupabaseGymRepo implements GymRepo {
     const row = (Array.isArray(data) ? data[0] : data) as { result_status?: string; result_position?: number | null } | null;
     const status = row?.result_status === 'waitlisted' ? 'waitlisted' : 'booked';
     const position = status === 'waitlisted' ? (row?.result_position ?? null) : null;
-    if (position !== null) this.waitlistPositions.set(sessionId, position);
-    else this.waitlistPositions.delete(sessionId);
     this.emit();
 
     if (status === 'waitlisted') {
@@ -547,7 +582,6 @@ export class SupabaseGymRepo implements GymRepo {
     ]);
     const { error } = await this.client.rpc('cancel_booking', { p_session_id: sessionId });
     if (error) return { ok: false, message: friendlyError(error) };
-    this.waitlistPositions.delete(sessionId);
     this.emit();
     const name = label?.name ?? 'the class';
     return {

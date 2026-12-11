@@ -36,7 +36,11 @@
 //       imports from outside it (../../../src/lib) is undocumented, so the
 //       function no longer relies on it. A Jest test fails if the copies drift.
 //
-// Secrets: SUPABASE_URL and the service key are provided by Supabase.
+// G-03  The database key is the new secret API key (sb_secret_…), not the
+//       legacy service_role JWT. See keys.ts for the lookup order and the
+//       opt-in legacy fallback (CHECKIN_ALLOW_LEGACY_SERVICE_ROLE=true).
+//
+// Secrets: SUPABASE_URL and SUPABASE_SECRET_KEYS are provided by Supabase.
 // Set CHECKIN_ALLOWED_ORIGINS yourself (see cors.ts).
 //
 // Deploy: npx supabase functions deploy check-in
@@ -58,6 +62,7 @@ import {
   type ScanOutcome,
 } from '../_shared/process-scan.ts';
 import { checkCors, parseAllowedOrigins } from './cors.ts';
+import { resolveServiceKey } from './keys.ts';
 
 const MAX_DATA_LENGTH = 256;
 
@@ -65,20 +70,10 @@ const MAX_DATA_LENGTH = 256;
 // refuses to boot rather than run with loose CORS.
 const ALLOWED_ORIGINS = parseAllowedOrigins(Deno.env.get('CHECKIN_ALLOWED_ORIGINS'));
 
-/** The service-role key: the new SUPABASE_SECRET_KEYS (JSON, "default" entry) or the legacy key. */
-function serviceKey(): string {
-  const keys = Deno.env.get('SUPABASE_SECRET_KEYS');
-  if (keys) {
-    try {
-      const parsed = JSON.parse(keys) as Record<string, string>;
-      if (parsed.default) return parsed.default;
-    } catch {
-      // Not JSON: fall through to the legacy variable.
-    }
-  }
-  const legacy = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!legacy) throw new Error('No service key in SUPABASE_SECRET_KEYS or SUPABASE_SERVICE_ROLE_KEY');
-  return legacy;
+// Read once at cold start; throws (no key → the function refuses to boot).
+const SERVICE_KEY = resolveServiceKey((name) => Deno.env.get(name));
+if (SERVICE_KEY.source === 'SUPABASE_SERVICE_ROLE_KEY') {
+  console.warn('check-in: using the legacy service_role key (CHECKIN_ALLOW_LEGACY_SERVICE_ROLE). Move to a secret key.');
 }
 
 function parseInput(body: unknown): ScanInput | null {
@@ -114,7 +109,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors.headers });
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { Allow: 'POST, OPTIONS' });
 
-  const admin = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey(), {
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, SERVICE_KEY.key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
