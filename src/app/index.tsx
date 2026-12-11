@@ -1,19 +1,35 @@
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Icon, IconTile, ListRow, Screen, Section } from '@/components/ui';
+import { Icon, IconTile, ListRow, Screen, Section, SectionBody } from '@/components/ui';
 import { Brand, Radius, Spacing } from '@/constants/theme';
-import { useSession } from '@/data/repo-context';
+import { homeFor, useSession } from '@/data/repo-context';
 import type { Member } from '@/data/types';
 
 /**
- * Demo sign-in. Real sign-in (NCAT email / Microsoft SSO) replaces this when
- * the Supabase backend is connected.
+ * Entry point. Demo mode: pick a sample student. Supabase mode: send the
+ * visitor to sign-in, or to their home once signed in.
  */
-export default function WelcomeScreen() {
-  const { repo, signIn } = useSession();
+export default function IndexScreen() {
+  const { config, auth } = useSession();
+  if (config.mode === 'demo') return <DemoWelcome warning={config.warning} />;
+
+  if (auth.status === 'signed_in') return <Redirect href={homeFor(auth.member)} />;
+  if (auth.status === 'loading') {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator accessibilityLabel="Loading" />
+      </View>
+    );
+  }
+  return <Redirect href="/sign-in" />;
+}
+
+/** Demo sign-in: sample students only. Never shown in Supabase mode. */
+function DemoWelcome({ warning }: { warning: string | null }) {
+  const { repo, signInDemo } = useSession();
   const [students, setStudents] = useState<Member[]>([]);
 
   useEffect(() => {
@@ -21,12 +37,12 @@ export default function WelcomeScreen() {
   }, [repo]);
 
   const enterAs = (member: Member) => {
-    signIn(member);
+    signInDemo(member);
     router.replace('/(student)');
   };
 
   return (
-    <Screen title="Aggie Fit" overline="N.C. A&T Campus Recreation">
+    <Screen title="Aggie Fit" overline="N.C. A&T Campus Recreation · Demo">
       <View style={styles.hero}>
         <Icon name={{ ios: 'person.crop.rectangle.badge.plus', android: 'badge', web: 'badge' }} size={34} color={Brand.gold} />
         <ThemedText type="title2" style={{ color: Brand.white }}>
@@ -36,6 +52,16 @@ export default function WelcomeScreen() {
           Tap your card or show your phone at the front desk. See how busy the gym is before you go.
         </ThemedText>
       </View>
+
+      {warning && (
+        <Section>
+          <SectionBody>
+            <ThemedText type="footnote" themeColor="textSecondary" accessibilityRole="alert">
+              {warning}
+            </ThemedText>
+          </SectionBody>
+        </Section>
+      )}
 
       <Section
         header="Demo students"
@@ -79,6 +105,7 @@ export default function WelcomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   hero: {
     backgroundColor: Brand.blue,
     borderRadius: Radius.card,

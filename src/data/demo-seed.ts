@@ -36,6 +36,8 @@ export function demoQrSecret(memberId: string): string {
 }
 
 export const DEMO_MEMBER_COUNT = 200;
+/** Obviously fake prefix for demo Banner IDs and card barcodes. */
+export const DEMO_ID_PREFIX = '000';
 
 export function buildDemoMembers(seed = 1891): Member[] {
   const rand = seededRandom(seed);
@@ -43,7 +45,9 @@ export function buildDemoMembers(seed = 1891): Member[] {
     // The first three are the named demo personas; Morgan's membership is expired.
     const firstName = i < 3 ? FIRST[i] : FIRST[Math.floor(rand() * FIRST.length)];
     const lastName = i < 3 ? LAST[i] : LAST[Math.floor(rand() * LAST.length)];
-    const bannerId = `950${String(100000 + i * 37).padStart(6, '0')}`;
+    // Real NCAT Banner IDs start with 950. Demo IDs start with 000 so a demo
+    // card or code can never match a real student, even by accident.
+    const bannerId = `${DEMO_ID_PREFIX}${String(100000 + i * 37).padStart(6, '0')}`;
     return {
       id: demoUuid(rand),
       bannerId,

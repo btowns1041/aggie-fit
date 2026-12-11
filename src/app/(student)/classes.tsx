@@ -159,7 +159,7 @@ export default function ClassesScreen() {
               trailing={<StatusPill session={c} />}
               onPress={() => setDate(toCampusTime(c.startsAt).date)}
               accessibilityLabel={`${c.name}, ${dayTimeFormat.format(c.startsAt)}. ${
-                c.mine?.status === 'booked' ? 'Booked' : `Waitlist number ${c.mine?.position}`
+                c.mine?.status === 'booked' ? 'Booked' : c.mine?.position ? `Waitlist number ${c.mine.position}` : 'Waitlisted'
               }. Show that day.`}
             />
           ))}
@@ -196,7 +196,7 @@ function StatusPill({ session }: { session: ScheduledClass }) {
   return (
     <View style={[styles.pill, { backgroundColor: booked ? theme.successFill : theme.tintFill }]}>
       <ThemedText type="footnote" style={{ color: booked ? theme.success : theme.tint, fontWeight: 600 }}>
-        {booked ? 'Booked' : `Waitlist #${session.mine?.position}`}
+        {booked ? 'Booked' : session.mine?.position ? `Waitlist #${session.mine.position}` : 'Waitlisted'}
       </ThemedText>
     </View>
   );
@@ -222,7 +222,11 @@ function ClassRow({ session: c, now, pending, onBook, onCancel }: ClassRowProps)
   if (c.cancelled) status = { text: 'Cancelled', color: theme.textTertiary, bold: false };
   else if (c.mine?.status === 'booked') status = { text: '✓ You’re booked', color: theme.success, bold: true };
   else if (c.mine?.status === 'waitlisted')
-    status = { text: `You’re #${c.mine.position} on the waitlist`, color: theme.tint, bold: true };
+    status = {
+      text: c.mine.position ? `You’re #${c.mine.position} on the waitlist` : 'You’re on the waitlist',
+      color: theme.tint,
+      bold: true,
+    };
   else
     status = {
       text: spotsLabel(c.capacity, c.booked, c.waiting),

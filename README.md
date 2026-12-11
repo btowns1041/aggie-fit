@@ -8,12 +8,23 @@ A gym app prototype for the N.C. A&T Campus Recreation Center. Students check in
 
 ```bash
 npm install
-npx expo start            # press w for web, i for iOS simulator, a for Android
+cp .env.example .env.local   # EXPO_PUBLIC_DATA_MODE=demo for the sample data
+npx expo start               # press w for web, i for iOS simulator, a for Android
 ```
 
 - **Phone:** scan the QR code in the terminal with Expo Go.
-- **Kiosk:** open the app on an iPad or tablet → **Open kiosk scanner**.
+- **Kiosk:** open the app on an iPad or tablet → **Open Kiosk Scanner** (demo mode only).
 - Simulators have no camera, so the kiosk shows **Demo · simulate a scan** buttons.
+
+**Data modes.** `EXPO_PUBLIC_DATA_MODE` decides where data comes from. It is read in one place, [`src/data/data-mode.ts`](src/data/data-mode.ts):
+
+| Value | What you get |
+|---|---|
+| `demo` | In-memory sample students and the demo kiosk. No sign-in. For pitches only. |
+| `supabase` | Real sign-in (NCAT Microsoft and/or an emailed code) against your Supabase project. No demo screens. |
+| not set | Development builds fall back to demo and show a warning. **Production builds show a configuration error and stop.** |
+
+Demo Banner IDs and card numbers start with `000`, so they can never match a real NCAT ID (those start with `950`).
 
 ## Demo script (2 minutes)
 
@@ -76,9 +87,11 @@ npm run typecheck
 npm run lint
 ```
 
-## Connecting Supabase (not done yet)
+## Connecting Supabase
 
-The schema and the `check-in` function are written but **not yet deployed or run**. Steps:
+The app side is written ([`supabase-repo.ts`](src/data/supabase-repo.ts), [`supabase.ts`](src/lib/supabase.ts), [`sign-in.tsx`](src/app/sign-in.tsx)) and unit-tested against a mocked client. **It has not yet run against a real project.**
+
+**1. Database and function**
 
 ```bash
 npx supabase init
@@ -87,9 +100,30 @@ npx supabase db reset                  # applies supabase/migrations
 npx supabase functions serve check-in
 ```
 
-The second migration adds `busy_times(weekday)` (averages only; no individual check-ins leave the database) and a `pg_cron` job that runs the auto check-out every 5 minutes. The third adds `book_class`, `cancel_booking` and `class_session_counts`: students can't write bookings directly, and these functions lock the class row so two people can't take the last spot.
+The migrations add `busy_times(weekday)` (only averages leave the database), a `pg_cron` auto check-out every 5 minutes, `book_class` / `cancel_booking` / `class_session_counts` (students can't write bookings directly; the class row is locked so two people can't take the last spot), and `claim_member()`.
 
-Still to build: the `SupabaseGymRepo`, real sign-in (NCAT email or Microsoft SSO), and a seed script.
+**2. App settings** in `.env.local` (see [`.env.example`](.env.example)):
+
+```bash
+EXPO_PUBLIC_DATA_MODE=supabase
+EXPO_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon or sb_publishable_ key>
+EXPO_PUBLIC_AUTH_OAUTH_PROVIDER=azure    # once step 3 is done; empty hides the button
+EXPO_PUBLIC_AUTH_EMAIL_OTP=true
+```
+
+Use only the **anon / publishable** key. The app refuses to start with a `service_role` or `sb_secret_` key. That key belongs only to the Edge Function, which Supabase gives it automatically.
+
+**3. Sign-in** (Supabase dashboard → Authentication)
+
+- **URL Configuration → Redirect URLs:** add `aggiefit://sign-in` (builds), `exp://**` (Expo Go while developing) and `http://localhost:8081/sign-in` (web dev), plus your web origin's `/sign-in`.
+- **NCAT Microsoft:** under Providers → Azure, enter the client ID and secret value from an Entra ID app registration, and set the tenant URL to `https://login.microsoftonline.com/<NCAT tenant id>` so only NCAT accounts can sign in. In Entra, set the redirect URI to `https://<project-ref>.supabase.co/auth/v1/callback` and add the optional `xms_edov` and `email` claims so Supabase can tell the email is verified. This needs NCAT IT.
+- **Email code:** the Magic Link email template must include `{{ .Token }}` so students get a 6-digit code. The app only sends codes to `@ncat.edu` and `@aggies.ncat.edu`.
+- Sessions are stored in the iOS Keychain / Android Keystore (`expo-secure-store`), split into chunks under SecureStore's ~2 KB limit. On web they're kept in `localStorage`. Signing out deletes them.
+
+**4. Members.** Load the roster into `public.members` (email must be an NCAT address). On first sign-in the app calls `claim_member()`, which links the account to the member with the same verified email. A student with no row sees "No membership found". Linked accounts land on the student tabs.
+
+**5. Kiosk.** Create a member with `role = 'kiosk'` and an NCAT email for the front-desk iPad, then sign in with it on the iPad. Kiosk accounts open straight to the scanner, and each scan is sent to the `check-in` Edge Function with the kiosk's session. Staff accounts may also open `/kiosk`. Students can't.
 
 ## Open questions for Campus Rec
 
