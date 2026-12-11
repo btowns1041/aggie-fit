@@ -9,9 +9,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/expo.icon",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.aggiefit.app"
     },
     "android": {
+      "package": "com.aggiefit.app",
       "adaptiveIcon": {
         "backgroundColor": "#004684",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
