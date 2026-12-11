@@ -5,7 +5,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import type { SymbolViewProps } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -158,129 +158,135 @@ export default function KioskScreen() {
         />
       )}
 
-      <SafeAreaView style={styles.overlay} pointerEvents="box-none">
-        <View style={styles.topBar}>
-          <PressableScale accessibilityRole="button" accessibilityLabel="Exit kiosk" onPress={() => router.back()}>
-            <Material dark kind="thick" style={styles.chip}>
-              <Icon name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} size={14} color={Brand.white} />
-              <ThemedText type="subheadline" style={styles.onDark}>
-                Exit
-              </ThemedText>
-            </Material>
-          </PressableScale>
-          {occupancy && crowd && (
-            <Material dark kind="thick" style={styles.chip}>
-              <View style={[styles.liveDot]} />
-              <ThemedText type="subheadline" style={[styles.onDark, { fontVariant: ['tabular-nums'] }]}>
-                {occupancy.count} inside · {crowd.level}
-              </ThemedText>
-            </Material>
-          )}
-        </View>
-
-        {permission?.granted ? (
-          <View style={styles.center} pointerEvents="none">
-            <Viewfinder />
-            <ThemedText type="title3" style={styles.prompt}>
-              Scan your Aggie OneCard or Check-In code
-            </ThemedText>
-          </View>
-        ) : (
-          <View style={styles.center}>
-            <Icon name={{ ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' }} size={44} color="rgba(255,255,255,0.6)" />
-            <ThemedText type="title3" style={[styles.onDark, { textAlign: 'center' }]}>
-              {permission === null ? 'Starting camera…' : 'Camera access needed'}
-            </ThemedText>
-            {permission && !permission.granted && (
-              <>
-                <ThemedText type="subheadline" style={styles.secondaryOnDark}>
-                  The kiosk uses the camera to scan Aggie OneCards and check-in codes.
+      {/* The staff PIN and Banner ID fields sit in the bottom panel and auto-focus: lift
+          it above the keyboard. Expo apps are edge-to-edge on Android, so the window
+          doesn't resize there either; "padding" is the behavior Expo recommends for both. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.keyboard} pointerEvents="box-none">
+        <SafeAreaView style={styles.overlay} pointerEvents="box-none">
+          <View style={styles.topBar}>
+            <PressableScale accessibilityRole="button" accessibilityLabel="Exit kiosk" onPress={() => router.back()}>
+              <Material dark kind="thick" style={styles.chip}>
+                <Icon name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} size={14} color={Brand.white} />
+                <ThemedText type="subheadline" style={styles.onDark}>
+                  Exit
                 </ThemedText>
-                <Button label="Allow Camera" variant="gold" size="small" onPress={requestPermission} />
-              </>
+              </Material>
+            </PressableScale>
+            {occupancy && crowd && (
+              <Material dark kind="thick" style={styles.chip}>
+                <View style={[styles.liveDot]} />
+                <ThemedText type="subheadline" style={[styles.onDark, { fontVariant: ['tabular-nums'] }]}>
+                  {occupancy.count} inside · {crowd.level}
+                </ThemedText>
+              </Material>
             )}
           </View>
-        )}
 
-        <Material dark kind="thick" style={styles.panel}>
-          {manualOpen && !staffPin ? (
-            <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
-              <ThemedText type="subheadline" style={styles.secondaryOnDark}>
-                Banner ID entry is for staff. Enter the staff PIN to unlock it.
+          {/* While staff type, the keyboard takes the room the viewfinder used (phones). */}
+          {manualOpen ? null : permission?.granted ? (
+            <View style={styles.center} pointerEvents="none">
+              <Viewfinder />
+              <ThemedText type="title3" style={styles.prompt}>
+                Scan your Aggie OneCard or Check-In code
               </ThemedText>
-              <TextInput
-                value={pinDraft}
-                onChangeText={(t) => {
-                  setPinDraft(t.replace(/\D/g, '').slice(0, 8));
-                  setPinError(null);
-                }}
-                placeholder="Staff PIN"
-                placeholderTextColor="rgba(255,255,255,0.45)"
-                keyboardType="number-pad"
-                secureTextEntry
-                autoFocus
-                accessibilityLabel="Staff PIN"
-                style={styles.input}
-                onSubmitEditing={unlockManual}
-              />
-              {pinError && (
-                <ThemedText type="footnote" style={{ color: '#FF9F0A', textAlign: 'center' }} accessibilityLiveRegion="polite">
-                  {pinError}
-                </ThemedText>
-              )}
-              {repo.mode === 'demo' && (
-                <ThemedText type="caption" style={styles.secondaryOnDark}>
-                  Demo only: the PIN is {DEMO_STAFF_PIN} (EXPO_PUBLIC_DEMO_STAFF_PIN). It is not a secret.
-                </ThemedText>
-              )}
-              <View style={styles.manualButtons}>
-                <View style={{ flex: 1 }}>
-                  <Button label="Cancel" variant="plain" onPress={lockManual} />
-                </View>
-                <View style={{ flex: 2 }}>
-                  <Button label="Unlock" variant="gold" disabled={pinDraft.length < 4} onPress={unlockManual} />
-                </View>
-              </View>
-            </Animated.View>
-          ) : manualOpen ? (
-            <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
-              <View style={styles.staffBadge}>
-                <Icon name={{ ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }} size={14} color={Brand.gold} />
-                <ThemedText type="footnote" style={{ color: Brand.gold, fontWeight: 600 }}>
-                  Staff mode · locks after 2 minutes
-                </ThemedText>
-              </View>
-              <TextInput
-                value={bannerId}
-                onChangeText={(t) => setBannerId(t.replace(/\D/g, '').slice(0, 9))}
-                placeholder="9-digit Banner ID"
-                placeholderTextColor="rgba(255,255,255,0.45)"
-                keyboardType="number-pad"
-                autoFocus
-                accessibilityLabel="Banner ID"
-                style={styles.input}
-                onSubmitEditing={submitManual}
-              />
-              <View style={styles.manualButtons}>
-                <View style={{ flex: 1 }}>
-                  <Button label="Lock" variant="plain" onPress={lockManual} />
-                </View>
-                <View style={{ flex: 2 }}>
-                  <Button label="Check In" variant="gold" disabled={bannerId.length !== 9} onPress={submitManual} />
-                </View>
-              </View>
-            </Animated.View>
+            </View>
           ) : (
-            <PressableScale accessibilityRole="button" onPress={() => setManualOpen(true)} style={styles.manualLink}>
-              <Icon name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }} size={18} color={Brand.gold} />
-              <ThemedText type="headline" style={{ color: Brand.gold }}>
-                Staff: Enter Banner ID
+            <View style={styles.center}>
+              <Icon name={{ ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' }} size={44} color="rgba(255,255,255,0.6)" />
+              <ThemedText type="title3" style={[styles.onDark, { textAlign: 'center' }]}>
+                {permission === null ? 'Starting camera…' : 'Camera access needed'}
               </ThemedText>
-            </PressableScale>
+              {permission && !permission.granted && (
+                <>
+                  <ThemedText type="subheadline" style={styles.secondaryOnDark}>
+                    The kiosk uses the camera to scan Aggie OneCards and check-in codes.
+                  </ThemedText>
+                  <Button label="Allow Camera" variant="gold" size="small" onPress={requestPermission} />
+                </>
+              )}
+            </View>
           )}
-          {repo.mode === 'demo' && !manualOpen && <DemoScanPanel onScan={submit} />}
-        </Material>
-      </SafeAreaView>
+
+          <Material dark kind="thick" style={styles.panel}>
+            {manualOpen && !staffPin ? (
+              <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
+                <ThemedText type="subheadline" style={styles.secondaryOnDark}>
+                  Banner ID entry is for staff. Enter the staff PIN to unlock it.
+                </ThemedText>
+                <TextInput
+                  value={pinDraft}
+                  onChangeText={(t) => {
+                    setPinDraft(t.replace(/\D/g, '').slice(0, 8));
+                    setPinError(null);
+                  }}
+                  placeholder="Staff PIN"
+                  placeholderTextColor="rgba(255,255,255,0.45)"
+                  keyboardType="number-pad"
+                  secureTextEntry
+                  autoFocus
+                  accessibilityLabel="Staff PIN"
+                  style={styles.input}
+                  onSubmitEditing={unlockManual}
+                />
+                {pinError ? (
+                  <ThemedText type="footnote" style={{ color: '#FF9F0A', textAlign: 'center' }} accessibilityLiveRegion="polite">
+                    {pinError}
+                  </ThemedText>
+                ) : null}
+                {repo.mode === 'demo' && (
+                  <ThemedText type="caption" style={styles.secondaryOnDark}>
+                    Demo only: the PIN is {DEMO_STAFF_PIN} (EXPO_PUBLIC_DEMO_STAFF_PIN). It is not a secret.
+                  </ThemedText>
+                )}
+                <View style={styles.manualButtons}>
+                  <View style={{ flex: 1 }}>
+                    <Button label="Cancel" variant="plain" onPress={lockManual} />
+                  </View>
+                  <View style={{ flex: 2 }}>
+                    <Button label="Unlock" variant="gold" disabled={pinDraft.length < 4} onPress={unlockManual} />
+                  </View>
+                </View>
+              </Animated.View>
+            ) : manualOpen ? (
+              <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
+                <View style={styles.staffBadge}>
+                  <Icon name={{ ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }} size={14} color={Brand.gold} />
+                  <ThemedText type="footnote" style={{ color: Brand.gold, fontWeight: 600 }}>
+                    Staff mode · locks after 2 minutes
+                  </ThemedText>
+                </View>
+                <TextInput
+                  value={bannerId}
+                  onChangeText={(t) => setBannerId(t.replace(/\D/g, '').slice(0, 9))}
+                  placeholder="9-digit Banner ID"
+                  placeholderTextColor="rgba(255,255,255,0.45)"
+                  keyboardType="number-pad"
+                  autoFocus
+                  accessibilityLabel="Banner ID"
+                  style={styles.input}
+                  onSubmitEditing={submitManual}
+                />
+                <View style={styles.manualButtons}>
+                  <View style={{ flex: 1 }}>
+                    <Button label="Lock" variant="plain" onPress={lockManual} />
+                  </View>
+                  <View style={{ flex: 2 }}>
+                    <Button label="Check In" variant="gold" disabled={bannerId.length !== 9} onPress={submitManual} />
+                  </View>
+                </View>
+              </Animated.View>
+            ) : (
+              <PressableScale accessibilityRole="button" onPress={() => setManualOpen(true)} style={styles.manualLink}>
+                <Icon name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }} size={18} color={Brand.gold} />
+                <ThemedText type="headline" style={{ color: Brand.gold }}>
+                  Staff: Enter Banner ID
+                </ThemedText>
+              </PressableScale>
+            )}
+            {repo.mode === 'demo' && !manualOpen && <DemoScanPanel onScan={submit} />}
+          </Material>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
 
       {result && (
         <Animated.View
@@ -398,6 +404,7 @@ function DemoChip({ label, onPress }: { label: string; onPress: () => void }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#05121F' },
+  keyboard: { flex: 1 },
   overlay: { flex: 1, justifyContent: 'space-between', padding: Spacing.three },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   chip: {
@@ -405,6 +412,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderRadius: Radius.pill,
+    borderCurve: 'continuous',
     paddingHorizontal: 14,
     minHeight: 36,
   },
@@ -420,12 +428,13 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowRadius: 8,
   },
-  panel: { borderRadius: Radius.card, padding: Spacing.three, gap: Spacing.three },
+  panel: { borderRadius: Radius.card, borderCurve: 'continuous', padding: Spacing.three, gap: Spacing.three },
   manualLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.two, minHeight: 44 },
   manualButtons: { flexDirection: 'row', gap: Spacing.two },
   input: {
     backgroundColor: 'rgba(255,255,255,0.12)',
     borderRadius: Radius.button,
+    borderCurve: 'continuous',
     paddingHorizontal: Spacing.three,
     minHeight: 52,
     fontSize: 22,

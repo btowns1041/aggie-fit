@@ -61,11 +61,12 @@ export default function CheckInScreen() {
   // Continuous feedback: the bar drains smoothly to the next rotation instead of ticking.
   useEffect(() => {
     const msLeft = secondsUntilRotation(Date.now()) * 1000;
-    remaining.value = msLeft / (QR_WINDOW_SECONDS * 1000);
-    remaining.value = withTiming(0, { duration: msLeft, easing: Easing.linear });
+    remaining.set(msLeft / (QR_WINDOW_SECONDS * 1000));
+    remaining.set(withTiming(0, { duration: msLeft, easing: Easing.linear }));
   }, [window, remaining]);
 
-  const barStyle = useAnimatedStyle(() => ({ width: `${remaining.value * 100}%` }));
+  // scaleX, not width: the bar drains for 30 s straight, and transforms skip layout on every frame.
+  const barStyle = useAnimatedStyle(() => ({ transform: [{ scaleX: remaining.get() }] }));
 
   if (!member) return null;
 
@@ -155,11 +156,11 @@ export default function CheckInScreen() {
             </View>
           </View>
         )}
-        {resetNote && (
+        {resetNote ? (
           <ThemedText type="footnote" themeColor="textSecondary" style={{ textAlign: 'center' }} accessibilityLiveRegion="polite">
             {resetNote}
           </ThemedText>
-        )}
+        ) : null}
       </View>
     </Screen>
   );
@@ -173,11 +174,8 @@ const styles = StyleSheet.create({
     gap: Spacing.four,
     borderBottomWidth: 5,
     borderBottomColor: Brand.gold,
-    shadowColor: '#000',
-    shadowOpacity: 0.18,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 6,
+    borderCurve: 'continuous',
+    boxShadow: '0 12px 24px rgba(0, 0, 0, 0.18)',
   },
   passHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.three },
   passMeta: { color: 'rgba(255,255,255,0.72)' },
@@ -193,6 +191,7 @@ const styles = StyleSheet.create({
   qrWrap: {
     backgroundColor: Brand.white,
     borderRadius: 16,
+    borderCurve: 'continuous',
     padding: Spacing.four,
     alignSelf: 'center',
     minWidth: 268,
@@ -202,7 +201,8 @@ const styles = StyleSheet.create({
   },
   timer: { gap: Spacing.two, alignItems: 'center' },
   track: { alignSelf: 'stretch', height: 4, borderRadius: Radius.pill, backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
-  trackFill: { height: '100%', borderRadius: Radius.pill, backgroundColor: Brand.gold },
+  // Full width, scaled from the left edge; the track's rounded clip shapes the ends.
+  trackFill: { height: '100%', width: '100%', transformOrigin: 'left', backgroundColor: Brand.gold },
   footer: { textAlign: 'center', paddingHorizontal: Spacing.four },
   reset: { alignItems: 'center', gap: Spacing.two },
   confirm: { alignSelf: 'stretch', gap: Spacing.two, paddingHorizontal: Spacing.three },

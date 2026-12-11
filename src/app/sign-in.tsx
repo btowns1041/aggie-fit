@@ -1,6 +1,6 @@
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, StyleSheet, TextInput, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Icon, Screen, Section, SectionBody } from '@/components/ui';
@@ -19,7 +19,10 @@ export default function SignInScreen() {
   const { config, auth, live } = useSession();
   const params = useLocalSearchParams<{ code?: string; error_description?: string }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(params.error_description ?? null);
+  // undefined = nothing set on this screen yet, so the redirect's error shows, and a
+  // later redirect with a new error shows too. null = dismissed / cleared.
+  const [ownError, setError] = useState<string | null | undefined>(undefined);
+  const error = ownError === undefined ? (params.error_description ?? null) : ownError;
 
   // Android can hand the OAuth redirect to the router instead of the auth browser.
   useEffect(() => {
@@ -53,29 +56,33 @@ export default function SignInScreen() {
   };
 
   return (
-    <Screen title="Aggie Fit" overline="N.C. A&T Campus Recreation">
-      <View style={styles.hero}>
-        <Icon name={{ ios: 'person.crop.circle.badge.checkmark', android: 'verified_user', web: 'verified_user' }} size={34} color={Brand.gold} />
-        <ThemedText type="title2" style={{ color: Brand.white }}>
-          Sign in with your NCAT account
-        </ThemedText>
-        <ThemedText type="subheadline" style={{ color: 'rgba(255,255,255,0.78)' }}>
-          Your Campus Rec membership links to your NCAT email the first time you sign in.
-        </ThemedText>
-      </View>
+    // Edge-to-edge on both platforms: shrink the scroll area so the code form and
+    // its button can scroll above the keyboard.
+    <KeyboardAvoidingView behavior="padding" style={styles.keyboard}>
+      <Screen title="Aggie Fit" overline="N.C. A&T Campus Recreation">
+        <View style={styles.hero}>
+          <Icon name={{ ios: 'person.crop.circle.badge.checkmark', android: 'verified_user', web: 'verified_user' }} size={34} color={Brand.gold} />
+          <ThemedText type="title2" style={{ color: Brand.white }}>
+            Sign in with your NCAT account
+          </ThemedText>
+          <ThemedText type="subheadline" style={{ color: 'rgba(255,255,255,0.78)' }}>
+            Your Campus Rec membership links to your NCAT email the first time you sign in.
+          </ThemedText>
+        </View>
 
-      {error && <ErrorNote message={error} />}
+        {error ? <ErrorNote message={error} /> : null}
 
-      {provider && (
-        <Section footer="Uses your NCAT Microsoft login. Aggie Fit never sees your password.">
-          <SectionBody>
-            <Button label={PROVIDER_LABELS[provider] ?? `Sign in with ${provider}`} onPress={oauth} loading={busy} />
-          </SectionBody>
-        </Section>
-      )}
+        {provider ? (
+          <Section footer="Uses your NCAT Microsoft login. Aggie Fit never sees your password.">
+            <SectionBody>
+              <Button label={PROVIDER_LABELS[provider] ?? `Sign in with ${provider}`} onPress={oauth} loading={busy} />
+            </SectionBody>
+          </Section>
+        ) : null}
 
-      {config.auth.emailOtp && <EmailCodeForm onError={setError} />}
-    </Screen>
+        {config.auth.emailOtp && <EmailCodeForm onError={setError} />}
+      </Screen>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -212,6 +219,7 @@ function ErrorNote({ message }: { message: string }) {
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  keyboard: { flex: 1 },
   hero: {
     backgroundColor: Brand.blue,
     borderRadius: Radius.card,
@@ -219,15 +227,17 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     borderBottomWidth: 5,
     borderBottomColor: Brand.gold,
+    borderCurve: 'continuous',
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
-  input: { fontSize: 17, paddingHorizontal: Spacing.three, paddingVertical: 12, borderRadius: Radius.row },
+  input: { fontSize: 17, paddingHorizontal: Spacing.three, paddingVertical: 12, borderRadius: Radius.row, borderCurve: 'continuous' },
   error: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
     padding: Spacing.three,
     borderRadius: Radius.row,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(215,0,21,0.10)',
   },
 });
