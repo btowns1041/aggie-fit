@@ -1,0 +1,57 @@
+# Expo SDK upgrades do NOT go through Dependabot. Expo, React Native and their
+# native modules must move together: bump `expo` by hand, then run
+#   npx expo install --fix
+# and `npx expo-doctor`. The ignore rules below keep Dependabot from proposing
+# half an SDK upgrade. They apply to version updates, not security updates.
+#
+# @noble/hashes is also pinned in supabase/functions/check-in/deno.json, which
+# Dependabot doesn't read. Update that pin in the same PR.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      expo:
+        patterns:
+          - expo
+          - 'expo-*'
+          - '@expo/*'
+          - jest-expo
+          - eslint-config-expo
+      react-native:
+        patterns:
+          - react
+          - react-dom
+          - react-native
+          - 'react-native-*'
+          - '@types/react'
+    ignore:
+      # Expo packages use the SDK number as their major version.
+      - dependency-name: expo
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'expo-*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@expo/*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: jest-expo
+        update-types: ['version-update:semver-major']
+      - dependency-name: eslint-config-expo
+        update-types: ['version-update:semver-major']
+      # Versions the SDK pins; a minor bump can break the native build.
+      - dependency-name: react
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: react-dom
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: '@types/react'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: react-native
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'react-native-*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
