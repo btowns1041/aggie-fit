@@ -4,8 +4,8 @@ import { Image } from 'expo-image';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import type { SymbolViewProps } from 'expo-symbols';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { BackHandler, KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -56,6 +56,11 @@ export default function KioskScreen() {
   const [pinDraft, setPinDraft] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // G-01: leaving the scanner needs the staff PIN (demo) or a staff session (Supabase).
+  const [exitOpen, setExitOpen] = useState(false);
+  const [exitDraft, setExitDraft] = useState('');
+  const [exitError, setExitError] = useState<string | null>(null);
+  const [exitChecking, setExitChecking] = useState(false);
   const busy = useRef(false);
   const lastScan = useRef<{ data: string; at: number } | null>(null);
   const resultTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -75,6 +80,59 @@ export default function KioskScreen() {
     setPinError(null);
     setBannerId('');
     setManualOpen(false);
+  }, []);
+
+  const closeExit = () => {
+    setExitOpen(false);
+    setExitDraft('');
+    setExitError(null);
+  };
+
+  const leaveKiosk = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  };
+
+  const tryExit = async (pin: string) => {
+    if (exitChecking) return;
+    setExitChecking(true);
+    setExitDraft('');
+    let ok = false;
+    try {
+      ok = await repo.authorizeKioskExit(pin);
+    } catch (error) {
+      console.warn('[aggie-fit] exit check failed', error);
+    }
+    setExitChecking(false);
+    if (ok) {
+      closeExit();
+      leaveKiosk();
+      return;
+    }
+    setExitOpen(true);
+    setExitError(
+      repo.mode === 'demo'
+        ? 'Not unlocked. Check the PIN, or wait a minute after several tries.'
+        : 'Only a staff account can leave the kiosk. Sign in as staff on this device to exit.',
+    );
+  };
+
+  const onExitPress = () => {
+    lockManual();
+    setExitError(null);
+    // Supabase: no PIN, the signed-in account's role decides.
+    if (repo.mode === 'supabase') void tryExit('');
+    else setExitOpen(true);
+  };
+
+  // Android's back button goes through the same gate (iOS swipe-back is off in _layout).
+  const onHardwareBack = useEffectEvent(() => onExitPress());
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onHardwareBack();
+      return true;
+    });
+    return () => sub.remove();
   }, []);
 
   const unlockManual = async () => {
@@ -164,7 +222,9 @@ export default function KioskScreen() {
       <KeyboardAvoidingView behavior="padding" style={styles.keyboard} pointerEvents="box-none">
         <SafeAreaView style={styles.overlay} pointerEvents="box-none">
           <View style={styles.topBar}>
-            <PressableScale accessibilityRole="button" accessibilityLabel="Exit kiosk" onPress={() => router.back()}>
+            <PressableScale accessibilityRole="button" accessibilityLabel="Exit kiosk"
+              accessibilityHint="Staff only"
+              onPress={onExitPress}>
               <Material dark kind="thick" style={styles.chip}>
                 <Icon name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} size={14} color={Brand.white} />
                 <ThemedText type="subheadline" style={styles.onDark}>
@@ -183,7 +243,7 @@ export default function KioskScreen() {
           </View>
 
           {/* While staff type, the keyboard takes the room the viewfinder used (phones). */}
-          {manualOpen ? null : permission?.granted ? (
+          {manualOpen || exitOpen ? null : permission?.granted ? (
             <View style={styles.center} pointerEvents="none">
               <Viewfinder />
               <ThemedText type="title3" style={styles.prompt}>
@@ -208,7 +268,50 @@ export default function KioskScreen() {
           )}
 
           <Material dark kind="thick" style={styles.panel}>
-            {manualOpen && !staffPin ? (
+            {exitOpen ? (
+              <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
+                <ThemedText type="subheadline" style={styles.secondaryOnDark}>
+                  {repo.mode === 'demo' ? 'Leaving the kiosk is for staff. Enter the staff PIN to exit.' : 'Leaving the kiosk is for staff.'}
+                </ThemedText>
+                {repo.mode === 'demo' && (
+                  <TextInput
+                    value={exitDraft}
+                    onChangeText={(t) => {
+                      setExitDraft(t.replace(/\D/g, '').slice(0, 8));
+                      setExitError(null);
+                    }}
+                    placeholder="Staff PIN"
+                    placeholderTextColor="rgba(255,255,255,0.45)"
+                    keyboardType="number-pad"
+                    secureTextEntry
+                    autoFocus
+                    accessibilityLabel="Staff PIN to exit the kiosk"
+                    style={styles.input}
+                    onSubmitEditing={() => tryExit(exitDraft)}
+                  />
+                )}
+                {exitError ? (
+                  <ThemedText type="footnote" style={{ color: '#FF9F0A', textAlign: 'center' }} accessibilityLiveRegion="polite">
+                    {exitError}
+                  </ThemedText>
+                ) : null}
+                <View style={styles.manualButtons}>
+                  <View style={{ flex: 1 }}>
+                    <Button label="Stay" variant="plain" onPress={closeExit} />
+                  </View>
+                  {repo.mode === 'demo' && (
+                    <View style={{ flex: 2 }}>
+                      <Button
+                        label="Exit"
+                        variant="gold"
+                        disabled={exitDraft.length < 4 || exitChecking}
+                        onPress={() => tryExit(exitDraft)}
+                      />
+                    </View>
+                  )}
+                </View>
+              </Animated.View>
+            ) : manualOpen && !staffPin ? (
               <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
                 <ThemedText type="subheadline" style={styles.secondaryOnDark}>
                   Banner ID entry is for staff. Enter the staff PIN to unlock it.
@@ -276,14 +379,20 @@ export default function KioskScreen() {
                 </View>
               </Animated.View>
             ) : (
-              <PressableScale accessibilityRole="button" onPress={() => setManualOpen(true)} style={styles.manualLink}>
+              <PressableScale
+                accessibilityRole="button"
+                onPress={() => {
+                  closeExit();
+                  setManualOpen(true);
+                }}
+                style={styles.manualLink}>
                 <Icon name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }} size={18} color={Brand.gold} />
                 <ThemedText type="headline" style={{ color: Brand.gold }}>
                   Staff: Enter Banner ID
                 </ThemedText>
               </PressableScale>
             )}
-            {repo.mode === 'demo' && !manualOpen && <DemoScanPanel onScan={submit} />}
+            {repo.mode === 'demo' && !manualOpen && !exitOpen && <DemoScanPanel onScan={submit} />}
           </Material>
         </SafeAreaView>
       </KeyboardAvoidingView>

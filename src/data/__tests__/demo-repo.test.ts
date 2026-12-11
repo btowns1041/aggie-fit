@@ -1,3 +1,4 @@
+import { MembershipInactiveError } from '@/lib/membership';
 import { createQrToken, QR_WINDOW_SECONDS } from '@/lib/qr-token';
 
 import { DEMO_STAFF_PIN, DemoGymRepo } from '../demo-repo';
@@ -130,6 +131,27 @@ describe('DemoGymRepo scan hardening', () => {
     expect(await repo.unlockManualEntry(DEMO_STAFF_PIN)).toBe(true);
     for (let i = 0; i < 5; i++) await repo.unlockManualEntry('1111');
     expect(await repo.unlockManualEntry(DEMO_STAFF_PIN)).toBe(false); // locked out for the minute
+  });
+
+  it('lets staff leave the kiosk only with the PIN, sharing the guess limit (G-01)', async () => {
+    const { repo, advance } = setup();
+    expect(await repo.authorizeKioskExit('')).toBe(false);
+    expect(await repo.authorizeKioskExit('0000')).toBe(false);
+    expect(await repo.authorizeKioskExit(DEMO_STAFF_PIN)).toBe(true);
+    // Exit and manual entry share one counter, so guesses can't be split between them.
+    for (let i = 0; i < 2; i++) await repo.unlockManualEntry('1111');
+    expect(await repo.authorizeKioskExit(DEMO_STAFF_PIN)).toBe(false);
+    advance(60_000);
+    expect(await repo.authorizeKioskExit(DEMO_STAFF_PIN)).toBe(true);
+  });
+
+  it('gives no QR secret to a member who is not active (G-02)', async () => {
+    const { repo } = setup();
+    const [jordan, , morgan] = await repo.listDemoStudents();
+    expect(morgan.status).toBe('expired');
+    await expect(repo.getQrSecret(morgan.id)).rejects.toBeInstanceOf(MembershipInactiveError);
+    await expect(repo.getQrSecret(morgan.id)).rejects.toMatchObject({ status: 'expired' });
+    await expect(repo.getQrSecret(jordan.id)).resolves.toEqual(expect.any(String));
   });
 
   it('answers an unknown and a malformed Banner ID identically', async () => {

@@ -50,6 +50,10 @@ export interface GymRepo {
   readonly mode: 'demo' | 'supabase';
   listDemoStudents(): Promise<Member[]>;
   getMember(id: string): Promise<Member | null>;
+  /**
+   * The member's QR secret. Rejects with MembershipInactiveError (from
+   * src/lib/membership.ts) when the membership is suspended or expired.
+   */
   getQrSecret(memberId: string): Promise<string>;
   /**
    * Replaces the member's QR secret, so every code drawn with the old one stops
@@ -73,6 +77,13 @@ export interface GymRepo {
    * (the Edge Function enforces it again either way).
    */
   unlockManualEntry(pin: string): Promise<boolean>;
+  /**
+   * May this person leave the kiosk screen? Demo: the staff PIN (rate limited
+   * together with unlockManualEntry). Supabase: the PIN is ignored; true only
+   * when the signed-in account is active staff or admin, so a kiosk account
+   * can't be walked out of the scanner.
+   */
+  authorizeKioskExit(pin: string): Promise<boolean>;
   /** Classes on a campus date (YYYY-MM-DD), with this member's booking state. */
   getSchedule(date: string, memberId: string | null): Promise<ScheduledClass[]>;
   /** The member's booked and waitlisted classes that haven't ended, soonest first. */

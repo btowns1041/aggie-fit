@@ -23,8 +23,9 @@
 
 - Anything named `EXPO_PUBLIC_*` is built into the app and readable by anyone who has it. Never give a secret that prefix.
 - For local development use `.env.local` (ignored by git). For builds use EAS environment variables.
-- The `check-in` function reads `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, which Supabase provides to Edge Functions by default. You don't copy the key anywhere.
-- **Action needed:** `service_role` is Supabase's legacy key, which Supabase says it will deprecate in early 2027. Move the function to the new secret key (`SUPABASE_SECRET_KEYS`) before launch. Check the current [API keys guide](https://supabase.com/docs/guides/api/api-keys).
+- The `check-in` function reads `SUPABASE_URL` and the project's **secret API key** (`sb_secret_…`) from `SUPABASE_SECRET_KEYS` (its `default` entry), which Supabase provides to hosted Edge Functions by default. You don't copy the key anywhere. Create a secret key under **Project Settings → API Keys** if the project has none.
+- It does not use the legacy `service_role` key, which Supabase is deprecating in early 2027 ([API keys guide](https://supabase.com/docs/guides/api/api-keys)). Lookup order, in `supabase/functions/check-in/keys.ts`: `SUPABASE_SECRET_KEYS` → `SUPABASE_SECRET_KEY` (single key, e.g. the local CLI) → `SUPABASE_SERVICE_ROLE_KEY` **only** if `CHECKIN_ALLOW_LEGACY_SERVICE_ROLE=true` is also set. Leave that flag unset in production. With no usable key the function refuses to boot.
+- Once the function is deployed and scanning works, disable the legacy keys in the dashboard.
 
 ## First deployment
 

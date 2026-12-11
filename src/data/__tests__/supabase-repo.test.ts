@@ -1,5 +1,6 @@
 import { BOOKING_DENY_MESSAGES } from '@/lib/booking';
 import { addDays, campusLocalToMs } from '@/lib/hours';
+import { MembershipInactiveError } from '@/lib/membership';
 import type { AppSupabaseClient } from '@/lib/supabase';
 
 import { ERROR_MESSAGES, errorCode, friendlyError, SupabaseGymRepo } from '../supabase-repo';
@@ -149,11 +150,12 @@ describe('booking', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a waitlist place and remembers it for the schedule', async () => {
-    const { repo } = fakeClient({
+  it('reports a waitlist place, then reads it back from my_waitlist_positions (G-04)', async () => {
+    const { repo, client } = fakeClient({
       rpcs: {
         book_class: ok([{ result_status: 'waitlisted', result_position: 3 }]),
         class_session_counts: ok([{ session_id: 's1', booked: 10, waiting: 3 }]),
+        my_waitlist_positions: ok([{ session_id: 's1', position: 3 }]),
       },
       tables: {
         class_sessions: [ok([session('s1', 12)])],
@@ -163,6 +165,36 @@ describe('booking', () => {
     expect(await repo.bookClass('member-1', 's1')).toMatchObject({ ok: true, status: 'waitlisted', position: 3 });
     const [s1] = await repo.getSchedule(DATE, 'member-1');
     expect(s1.mine).toEqual({ status: 'waitlisted', position: 3 });
+    expect(client.rpc).toHaveBeenCalledWith('my_waitlist_positions', { p_session_ids: ['s1'] });
+  });
+
+  it('shows the server’s waitlist place on a fresh launch, with no booking this session (G-04)', async () => {
+    const { repo, client } = fakeClient({
+      rpcs: { my_waitlist_positions: ok([{ session_id: 's1', position: 2 }]) },
+      tables: {
+        bookings: [
+          ok([
+            { session_id: 's1', status: 'waitlisted', class_sessions: session('s1', 12) },
+            { session_id: 's2', status: 'booked', class_sessions: session('s2', 18) },
+          ]),
+        ],
+      },
+    });
+    const mine = await repo.getMyClasses('member-1');
+    expect(mine.map((c) => [c.id, c.mine])).toEqual([
+      ['s1', { status: 'waitlisted', position: 2 }],
+      ['s2', { status: 'booked', position: null }],
+    ]);
+    // Only waitlisted sessions are asked about.
+    expect(client.rpc).toHaveBeenCalledWith('my_waitlist_positions', { p_session_ids: ['s1'] });
+  });
+
+  it('does not call my_waitlist_positions when nothing is waitlisted', async () => {
+    const { repo, client } = fakeClient({
+      tables: { class_sessions: [ok([session('s1', 7)])], bookings: [ok([{ session_id: 's1', status: 'booked' }])] },
+    });
+    await repo.getSchedule(DATE, 'member-1');
+    expect(client.rpc).not.toHaveBeenCalledWith('my_waitlist_positions', expect.anything());
   });
 
   it('turns a refusal into a friendly message', async () => {
@@ -361,6 +393,40 @@ describe('kiosk staff features', () => {
   ])('unlocks manual entry for %s / %s: %s', async (role, status, expected) => {
     const { repo } = fakeClient({ tables: { members: [ok({ role, status })] } });
     expect(await repo.unlockManualEntry('any-pin')).toBe(expected);
+  });
+
+  it.each([
+    ['staff', 'active', true],
+    ['admin', 'active', true],
+    ['kiosk', 'active', false],
+    ['student', 'active', false],
+    ['staff', 'suspended', false],
+  ])('lets %s / %s leave the kiosk: %s (G-01)', async (role, status, expected) => {
+    const { repo } = fakeClient({ tables: { members: [ok({ role, status })] } });
+    // The PIN is ignored in Supabase mode: even the demo PIN does nothing.
+    expect(await repo.authorizeKioskExit('2468')).toBe(expected);
+  });
+
+  it('keeps the kiosk locked when signed out or the lookup fails (G-01)', async () => {
+    const signedOut = fakeClient();
+    signedOut.client.auth.getUser.mockResolvedValueOnce(ok({ user: null }));
+    expect(await signedOut.repo.authorizeKioskExit('')).toBe(false);
+    const failing = fakeClient({ tables: { members: [sqlError('boom', 'XX000')] } });
+    expect(await failing.repo.authorizeKioskExit('')).toBe(false);
+  });
+
+  it('explains a missing QR secret for a suspended member (G-02)', async () => {
+    const memberRow = { id: 'm3', banner_id: '000000003', card_barcode: null, first_name: 'Sam', last_name: 'S', email: 's@aggies.ncat.edu', role: 'student', status: 'suspended' };
+    const { repo } = fakeClient({ tables: { member_qr_secrets: [ok(null)], members: [ok(memberRow)] } });
+    const failure = repo.getQrSecret('m3');
+    await expect(failure).rejects.toBeInstanceOf(MembershipInactiveError);
+    await expect(failure).rejects.toMatchObject({ status: 'suspended' });
+
+    const active = fakeClient({ tables: { member_qr_secrets: [ok(null)], members: [ok({ ...memberRow, status: 'active' })] } });
+    await expect(active.repo.getQrSecret('m3')).rejects.not.toBeInstanceOf(MembershipInactiveError);
+
+    const found = fakeClient({ tables: { member_qr_secrets: [ok({ secret: 'abc' })] } });
+    await expect(found.repo.getQrSecret('m1')).resolves.toBe('abc');
   });
 
   it('keeps manual entry locked when signed out', async () => {
