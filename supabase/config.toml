@@ -1,0 +1,133 @@
+# Supabase CLI configuration for Aggie Fit.
+# Reference: https://supabase.com/docs/guides/local-development/cli/config
+#
+# No secrets live in this file. Every secret is read with env(...): set the
+# variables in your shell or in supabase/.env (see supabase/.env.example).
+# Hosted projects are configured in the dashboard; mirror these settings there
+# (or push them with `supabase config push`).
+
+project_id = "aggie-fit"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 17
+
+[db.migrations]
+enabled = true
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[realtime]
+enabled = true
+
+[studio]
+enabled = true
+port = 54323
+api_url = "http://127.0.0.1"
+openai_api_key = "env(OPENAI_API_KEY)"
+
+[local_smtp]
+enabled = true
+port = 54324
+
+[storage]
+enabled = true
+file_size_limit = "5MiB"
+
+[auth]
+enabled = true
+site_url = "aggiefit://"
+additional_redirect_urls = ["aggiefit://auth-callback", "http://127.0.0.1:8081"]
+# Access tokens live 30 minutes; the app refreshes them in the background.
+jwt_expiry = 1800
+# A refresh token can be used once (plus a short grace period for retries
+# on flaky campus Wi-Fi). Reuse after that revokes the whole session family.
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+# Sign-up stays on so NCAT students can create an account, but the
+# before_user_created hook below rejects any address that isn't on an NCAT
+# domain (@ncat.edu or @aggies.ncat.edu), for email and Azure sign-ups alike.
+enable_signup = true
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
+minimum_password_length = 10
+password_requirements = "letters_digits"
+
+[auth.rate_limit]
+# Emails sent per hour (needs custom SMTP in production).
+email_sent = 30
+# SMS and anonymous sign-ins are off.
+sms_sent = 0
+anonymous_users = 0
+# Session refreshes per 5 minutes per IP. Campus Wi-Fi puts many phones
+# behind few IPs, so this stays at the default.
+token_refresh = 150
+# Sign-up and sign-in requests per 5 minutes per IP.
+sign_in_sign_ups = 30
+# OTP / magic link verifications per 5 minutes per IP.
+token_verifications = 30
+web3 = 0
+
+# Bot protection on sign-up, sign-in and password reset. The app must send a
+# captcha token with those requests. For local development use Cloudflare's
+# always-pass test secret (see supabase/.env.example).
+[auth.captcha]
+enabled = true
+provider = "turnstile"
+secret = "env(SUPABASE_AUTH_CAPTCHA_SECRET)"
+
+[auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/public/hook_before_user_created"
+
+[auth.email]
+enabled = true
+# claim_member() links an account only once the email is confirmed.
+enable_confirmations = true
+double_confirm_changes = true
+secure_password_change = true
+max_frequency = "1m"
+otp_length = 6
+otp_expiry = 900
+
+[auth.sms]
+enabled = false
+
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+# NCAT single sign-on (Microsoft Entra ID). Stub: turn on once the university
+# registers the app. The tenant URL pins sign-in to NCAT's directory.
+[auth.external.azure]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_AZURE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_AZURE_SECRET)"
+url = "env(SUPABASE_AUTH_EXTERNAL_AZURE_URL)"
+redirect_uri = ""
+skip_nonce_check = false
+
+[edge_runtime]
+enabled = true
+policy = "per_worker"
+inspector_port = 8083
+deno_version = 2
+
+[functions.check-in]
+verify_jwt = true
+
+[analytics]
+enabled = false
