@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 
 import { ConfigErrorScreen } from '@/components/config-error';
-import { dataConfig, SessionProvider, useSession } from '@/data/repo-context';
+import { dataConfig, isStaffRole, SessionProvider, useSession } from '@/data/repo-context';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -35,6 +35,7 @@ function AppStack() {
   const { config, member } = useSession();
   const demo = config.mode === 'demo';
   const role = member?.role;
+  const staff = isStaffRole(role);
 
   return (
     <Stack screenOptions={{ headerShown: false }}>
@@ -45,9 +46,16 @@ function AppStack() {
       <Stack.Protected guard={!!member && role !== 'kiosk'}>
         <Stack.Screen name="(student)" />
       </Stack.Protected>
-      {/* The kiosk records check-ins: demo, or a signed-in kiosk / staff account. */}
-      <Stack.Protected guard={demo || role === 'kiosk' || role === 'staff'}>
+      {/* The kiosk records check-ins: demo, or a signed-in kiosk / staff / admin account. */}
+      <Stack.Protected guard={demo || role === 'kiosk' || staff}>
         <Stack.Screen name="kiosk" options={{ gestureEnabled: false }} />
+      </Stack.Protected>
+      {/*
+        Staff dashboard: by role in both modes. The demo signs in as its staff
+        persona; in Supabase mode staff_overview() checks is_staff() again.
+      */}
+      <Stack.Protected guard={staff}>
+        <Stack.Screen name="staff" />
       </Stack.Protected>
     </Stack>
   );

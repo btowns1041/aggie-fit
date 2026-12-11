@@ -35,6 +35,7 @@ Demo Banner IDs and card numbers start with `000`, so they can never match a rea
 5. Tap **Taylor's card**: the physical-card path.
 6. Tap **Morgan (expired)**: red, "Membership expired".
 7. Scan Jordan again after a minute: checked out.
+8. **Staff dashboard:** back on Welcome, pick **Campus Rec staff → Staff Dashboard**. Today's check-ins and peak hour, unique students this week, class fill rate and no-shows, check-ins per day for 4 weeks, denied scans by reason, and a member lookup by name or Banner ID. Every chart has **Show as table**. Scans you make on the kiosk in the same browser tab show up here.
 
 In demo mode, the phone and the kiosk each keep their own in-memory data. Codes from one device still verify on another, because demo secrets are derived the same way everywhere. Shared live counts need the Supabase backend.
 
@@ -72,8 +73,9 @@ src/app/            screens (Expo Router)
   index.tsx           welcome / demo sign-in
   (student)/          Today (status, up next, crowd, busy times), Classes (book/waitlist), My Card (rotating QR)
   kiosk.tsx           front-desk scanner
+  staff.tsx           Campus Rec staff dashboard (staff and admin roles only)
 src/data/           GymRepo interface, in-memory demo backend, React context
-src/lib/            check-in and booking rules (shared with the backend), hours, busy-times math
+src/lib/            check-in and booking rules (shared with the backend), hours, busy-times and staff-stats math
 supabase/
   migrations/         Postgres schema + row-level security
   functions/check-in/ Edge Function the kiosk calls in production

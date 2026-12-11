@@ -50,9 +50,18 @@ function getRepo(config: ReadyConfig): GymRepo {
   return sharedRepo;
 }
 
-/** Where a signed-in member lands: kiosk accounts go straight to the scanner. */
-export function homeFor(member: Member): '/kiosk' | '/(student)' {
-  return member.role === 'kiosk' ? '/kiosk' : '/(student)';
+/** Staff and admins: the Campus Rec dashboard and its tools. */
+export function isStaffRole(role: Member['role'] | undefined): boolean {
+  return role === 'staff' || role === 'admin';
+}
+
+/**
+ * Where a signed-in member lands: kiosk accounts go straight to the scanner,
+ * staff and admins to the dashboard, students to their tabs.
+ */
+export function homeFor(member: Member): '/kiosk' | '/staff' | '/(student)' {
+  if (member.role === 'kiosk') return '/kiosk';
+  return isStaffRole(member.role) ? '/staff' : '/(student)';
 }
 
 export function SessionProvider({ config, children }: { config: ReadyConfig; children: ReactNode }) {

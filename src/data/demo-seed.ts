@@ -7,7 +7,9 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import type { Booking, ClassSession } from '@/lib/booking';
+import type { DenyReason } from '@/lib/checkin';
 import { REGULAR_HOURS, addDays, campusLocalToMs, weekdayOf } from '@/lib/hours';
+import type { DenialEvent } from '@/lib/staff-stats';
 
 import type { Member, Visit } from './types';
 
@@ -35,7 +37,8 @@ export function demoQrSecret(memberId: string): string {
   return bytesToHex(sha256(utf8ToBytes(`aggie-fit-demo:${memberId}`)));
 }
 
-export const DEMO_MEMBER_COUNT = 200;
+/** Roughly the share of NCAT students who use Campus Rec in a semester. */
+export const DEMO_MEMBER_COUNT = 1500;
 /** Obviously fake prefix for demo Banner IDs and card barcodes. */
 export const DEMO_ID_PREFIX = '000';
 
@@ -56,10 +59,38 @@ export function buildDemoMembers(seed = 1891): Member[] {
       lastName,
       email: `${firstName[0].toLowerCase()}${lastName.toLowerCase()}${i}@aggies.ncat.edu`,
       role: 'student',
-      status: i === 2 ? 'expired' : 'active',
+      status: demoStatus(i),
     } satisfies Member;
   });
 }
+
+/**
+ * Morgan (persona 3) is expired. A handful of later members are expired or
+ * suspended so the staff lookup shows every status; they sit past the first
+ * 60, so none of them start the demo inside the gym.
+ */
+function demoStatus(i: number): Member['status'] {
+  if (i === 2) return 'expired';
+  if (i < 60) return 'active';
+  if (i % 41 === 0) return 'suspended';
+  if (i % 17 === 0) return 'expired';
+  return 'active';
+}
+
+/**
+ * The demo's Campus Rec staff account, for the staff dashboard. Not one of
+ * the members: it never checks in, books or shows up in the stats.
+ */
+export const DEMO_STAFF: Member = {
+  id: 'demo-staff-0000-0000-000000000001',
+  bannerId: `${DEMO_ID_PREFIX}999999`,
+  cardBarcode: `${DEMO_ID_PREFIX}999999`,
+  firstName: 'Avery',
+  lastName: 'Campbell',
+  email: 'acampbell@ncat.edu',
+  role: 'staff',
+  status: 'active',
+};
 
 /** Relative arrivals per campus hour: morning bump, lunch, big late-afternoon peak. */
 const ARRIVAL_CURVE: Record<number, number> = {
@@ -93,7 +124,8 @@ export function buildDemoHistory(members: Member[], today: string, seed = 2027):
       const arrivals = Math.max(0, Math.round(expected * (0.8 + rand() * 0.4)));
       const hourStart = campusLocalToMs(date, minute);
       for (let i = 0; i < arrivals; i++) {
-        const member = members[Math.floor(rand() * members.length)];
+        // Skewed toward regulars: a few hundred come most days, many come now and then.
+        const member = members[Math.floor(rand() ** 2.5 * members.length)];
         const checkedInAt = hourStart + Math.floor(rand() * 60) * 60_000;
         if (checkedInAt >= closeMs) continue;
         const stay = (40 + Math.floor(rand() * 60)) * 60_000; // 40–100 min
@@ -202,4 +234,63 @@ export function buildDemoBookings(members: Member[], sessions: ClassSession[], n
     }
   }
   return bookings;
+}
+
+/** Share of booked students who show up to a past demo class. */
+const DEMO_ATTENDANCE = 0.82;
+
+/**
+ * The four weeks of classes before `today`, with bookings: booked spots that
+ * were used are marked attended, the rest are no-shows. Only the staff
+ * dashboard reads these; students see today onward.
+ */
+export function buildDemoPastClasses(
+  members: Member[],
+  today: string,
+  days = DEMO_HISTORY_DAYS,
+  seed = 733,
+): { sessions: ClassSession[]; bookings: Booking[] } {
+  const first = addDays(today, -days);
+  const sessions = buildDemoSchedule(first, days);
+  const bookings = buildDemoBookings(members, sessions, campusLocalToMs(first, 0), seed);
+  const rand = seededRandom(seed + 1);
+  for (const b of bookings) {
+    if (b.status === 'booked' && rand() < DEMO_ATTENDANCE) b.status = 'attended';
+  }
+  // Waitlists of finished classes are history, not queues.
+  return { sessions, bookings: bookings.filter((b) => b.status !== 'waitlisted') };
+}
+
+/** Rough daily rates of each denial at the demo front desk. */
+const DENIAL_RATES: [DenyReason, number][] = [
+  ['expired', 3.2],
+  ['suspended', 0.6],
+  ['gym_closed', 1.1],
+  ['code_expired', 1.4],
+  ['code_used', 0.5],
+  ['invalid_code', 0.4],
+  ['not_found', 0.9],
+];
+
+/** Denied scans for the four weeks before `today`, spread over open hours. */
+export function buildDemoDenials(today: string, days = DEMO_HISTORY_DAYS, seed = 919): DenialEvent[] {
+  const rand = seededRandom(seed);
+  const events: DenialEvent[] = [];
+  for (let back = days; back >= 1; back--) {
+    const date = addDays(today, -back);
+    const hours = REGULAR_HOURS[weekdayOf(date)];
+    if (!hours) continue;
+    for (const [reason, rate] of DENIAL_RATES) {
+      const count = Math.floor(rate * (0.4 + rand() * 1.2) + rand());
+      for (let i = 0; i < count; i++) {
+        // "Gym closed" happens just before opening; everything else while open.
+        const minute =
+          reason === 'gym_closed'
+            ? hours.open - 1 - Math.floor(rand() * 20)
+            : hours.open + Math.floor(rand() * (hours.close - hours.open));
+        events.push({ at: campusLocalToMs(date, Math.min(minute, 24 * 60 - 1)), reason });
+      }
+    }
+  }
+  return events.sort((a, b) => a.at - b.at);
 }

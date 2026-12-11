@@ -2,6 +2,7 @@ import type { ClassSession } from '@/lib/booking';
 import type { BusyHour } from '@/lib/busy-times';
 import type { MemberStatus } from '@/lib/checkin';
 import type { CheckInMethod, ScanInput, ScanOutcome } from '@/lib/process-scan';
+import type { MemberSummary, StaffOverview } from '@/lib/staff-stats';
 
 /** admin = staff plus member management (migration 20261211010000_admin_role.sql). */
 export type MemberRole = 'student' | 'staff' | 'admin' | 'kiosk';
@@ -49,6 +50,8 @@ export type BookingResult =
 export interface GymRepo {
   readonly mode: 'demo' | 'supabase';
   listDemoStudents(): Promise<Member[]>;
+  /** The sample Campus Rec staff account for the demo. Live mode: null (staff sign in). */
+  getDemoStaff(): Promise<Member | null>;
   getMember(id: string): Promise<Member | null>;
   getQrSecret(memberId: string): Promise<string>;
   /**
@@ -79,6 +82,17 @@ export interface GymRepo {
   getMyClasses(memberId: string): Promise<ScheduledClass[]>;
   bookClass(memberId: string, sessionId: string): Promise<BookingResult>;
   cancelBooking(memberId: string, sessionId: string): Promise<BookingResult>;
+  /**
+   * Usage numbers for the staff dashboard (src/lib/staff-stats.ts). Supabase:
+   * public.staff_overview(), which refuses anyone but active staff and admins.
+   */
+  getStaffOverview(): Promise<StaffOverview>;
+  /**
+   * Staff member lookup by name or Banner ID prefix (parseMemberQuery). A query
+   * too short to search returns []. Supabase: public.staff_member_search(), staff
+   * and admins only.
+   */
+  searchMembers(query: string): Promise<MemberSummary[]>;
   /** Called whenever check-ins or bookings change. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void;
 }

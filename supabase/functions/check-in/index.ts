@@ -247,6 +247,14 @@ Deno.serve(async (req) => {
       console.error('check-out update failed', error.message);
       return json({ error: 'server_error' }, 500);
     }
+  } else if (decision.action === 'deny') {
+    // For the staff dashboard's denied-scans count (scan_denials, migration
+    // 20261212000000_staff_dashboard.sql). Reason and method only, no member.
+    // A failed write is logged, not shown: the student's answer is the same.
+    const { error } = await admin
+      .from('scan_denials')
+      .insert({ reason: decision.reason, method, scanned_by: scanner.id, occurred_at: nowIso });
+    if (error) console.error('scan_denials insert failed', error.message);
   }
 
   return json(describeOutcome(resolved, await occupancy()));

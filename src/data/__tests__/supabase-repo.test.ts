@@ -426,3 +426,68 @@ describe('sign-in', () => {
     expect(client.auth.signOut).toHaveBeenLastCalledWith({ scope: 'local' });
   });
 });
+
+describe('SupabaseGymRepo staff dashboard', () => {
+  it('maps staff_overview() jsonb (numbers as strings too) through summarizeStaffStats', async () => {
+    const { repo, client } = fakeClient({
+      rpcs: {
+        staff_overview: ok({
+          today: '2026-12-10',
+          week_start: '2026-12-07',
+          daily: [
+            { date: '2026-12-09', check_ins: '140' },
+            { date: '2026-12-10', check_ins: 31 },
+          ],
+          today_hours: [{ hour: 17, check_ins: 9 }],
+          unique_this_week: 212,
+          classes: [{ name: 'Zumba', sessions: 2, capacity: 60, booked: 54, attended: 50 }],
+          denials: [
+            { reason: 'expired', count: 4 },
+            { reason: 'invalid_code', count: 1 },
+          ],
+        }),
+      },
+    });
+    const o = await repo.getStaffOverview();
+    expect(client.rpc).toHaveBeenCalledWith('staff_overview');
+    expect(o).toMatchObject({ todayCheckIns: 31, peak: { hour: 17, checkIns: 9 }, uniqueThisWeek: 212, dailyAverage: 140 });
+    expect(o.classTotals).toMatchObject({ fillRate: 0.9, noShows: 4 });
+    expect(o.denialGroups.find((g) => g.group === 'bad_code')!.count).toBe(1);
+  });
+
+  it('turns not_staff into a sentence, never raw database text', async () => {
+    const { repo } = fakeClient({ rpcs: { staff_overview: sqlError('not_staff') } });
+    const error = await repo.getStaffOverview().catch((e) => e);
+    expect(friendlyError(error)).toBe(ERROR_MESSAGES.not_staff);
+  });
+
+  it('searches members through staff_member_search() and skips queries too short to search', async () => {
+    const { repo, client } = fakeClient({
+      rpcs: {
+        staff_member_search: ok([
+          {
+            id: 'm1',
+            first_name: 'Jordan',
+            last_name: 'Smith',
+            banner_id: '950000001',
+            role: 'student',
+            status: 'suspended',
+            last_visit_at: '2026-12-09T21:05:00Z',
+            checked_in: false,
+          },
+        ]),
+      },
+    });
+    expect(await repo.searchMembers(' j ')).toEqual([]);
+    expect(client.rpc).not.toHaveBeenCalled();
+
+    expect(await repo.searchMembers(' smith ')).toEqual([
+      expect.objectContaining({ id: 'm1', status: 'suspended', lastVisitAt: Date.parse('2026-12-09T21:05:00Z'), checkedIn: false }),
+    ]);
+    expect(client.rpc).toHaveBeenCalledWith('staff_member_search', { p_query: 'smith' });
+  });
+
+  it('has no demo staff persona', async () => {
+    expect(await fakeClient().repo.getDemoStaff()).toBeNull();
+  });
+});

@@ -10,6 +10,13 @@ import { openHoursFor, type BusyHour } from '@/lib/busy-times';
 import { addDays, campusLocalToMs } from '@/lib/hours';
 import { countOccupancy } from '@/lib/occupancy';
 import type { CheckInMethod, ScanInput, ScanOutcome } from '@/lib/process-scan';
+import {
+  parseMemberQuery,
+  summarizeStaffStats,
+  type MemberSummary,
+  type StaffOverview,
+  type StaffStatsRaw,
+} from '@/lib/staff-stats';
 import type { AppSupabaseClient } from '@/lib/supabase';
 
 import { NCAT_EMAIL_PATTERN } from './data-mode';
@@ -28,6 +35,7 @@ export type ClaimErrorCode = 'no_member' | 'already_linked' | 'email_not_verifie
  */
 export const ERROR_MESSAGES: Record<string, string> = {
   ...BOOKING_DENY_MESSAGES,
+  not_staff: 'This page is for Campus Rec staff.',
   not_member: 'Your account isn’t linked to a Campus Rec membership. See the front desk.',
   not_found: 'That class isn’t on the schedule anymore.',
   not_booked: 'You’re not signed up for this class.',
@@ -154,6 +162,45 @@ const classTime = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
 });
 
+// ── Staff dashboard ───────────────────────────────────────────────────────
+
+const num = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v : []);
+
+/** public.staff_overview()'s jsonb (snake_case, numbers may arrive as strings) → StaffStatsRaw. */
+export function parseStaffOverview(json: unknown): StaffStatsRaw {
+  const j = (json ?? {}) as Record<string, unknown>;
+  return {
+    today: String(j.today ?? ''),
+    weekStart: String(j.week_start ?? ''),
+    daily: list(j.daily).map((d) => ({ date: String(d.date), checkIns: num(d.check_ins) })),
+    todayHours: list(j.today_hours).map((h) => ({ hour: num(h.hour), checkIns: num(h.check_ins) })),
+    uniqueThisWeek: num(j.unique_this_week),
+    classes: list(j.classes).map((c) => ({
+      name: String(c.name ?? 'Class'),
+      sessions: num(c.sessions),
+      capacity: num(c.capacity),
+      booked: num(c.booked),
+      attended: num(c.attended),
+    })),
+    denials: list(j.denials).map((d) => ({ reason: String(d.reason) as StaffStatsRaw['denials'][number]['reason'], count: num(d.count) })),
+  };
+}
+
+type MemberSearchRow = {
+  id: string;
+  first_name: string;
+  last_name: string;
+  banner_id: string;
+  role: MemberSummary['role'];
+  status: MemberSummary['status'];
+  last_visit_at: string | null;
+  checked_in: boolean;
+};
+
 // ── Scan outcomes ─────────────────────────────────────────────────────────
 
 const SCAN_ERROR_MESSAGES: Record<string, string> = {
@@ -235,6 +282,10 @@ export class SupabaseGymRepo implements GymRepo {
 
   async listDemoStudents(): Promise<Member[]> {
     return []; // Live mode never lists students.
+  }
+
+  async getDemoStaff(): Promise<Member | null> {
+    return null; // Live mode: staff sign in with their own NCAT account.
   }
 
   async getMember(id: string): Promise<Member | null> {
@@ -556,6 +607,29 @@ export class SupabaseGymRepo implements GymRepo {
       position: null,
       message: own?.status === 'waitlisted' ? `Left the waitlist for ${name}.` : `Cancelled ${name}.`,
     };
+  }
+
+  // ── Staff ────────────────────────────────────────────────────────────
+
+  /** public.staff_overview(): raises not_staff unless the caller is active staff or admin. */
+  async getStaffOverview(): Promise<StaffOverview> {
+    return summarizeStaffStats(parseStaffOverview(check(await this.client.rpc('staff_overview'))));
+  }
+
+  /** public.staff_member_search(): staff and admins only, at most 20 rows. */
+  async searchMembers(query: string): Promise<MemberSummary[]> {
+    if (!parseMemberQuery(query)) return [];
+    const rows = check(await this.client.rpc('staff_member_search', { p_query: query.trim() })) as MemberSearchRow[] | null;
+    return (rows ?? []).map((r) => ({
+      id: r.id,
+      firstName: r.first_name,
+      lastName: r.last_name,
+      bannerId: r.banner_id,
+      role: r.role,
+      status: r.status,
+      lastVisitAt: r.last_visit_at ? Date.parse(r.last_visit_at) : null,
+      checkedIn: r.checked_in,
+    }));
   }
 
   // ── Live updates ─────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ The backend has never been deployed. Today the app holds only fake demo data in 
 | Role and membership status | `members` | |
 | QR signing secret | `member_qr_secrets` | A credential, not a profile field |
 | Visits: check-in and check-out time, method, who scanned | `check_ins` | |
+| Denied scans: time, reason, method, which kiosk account | `scan_denials` | No member id. Read only as counts, by staff, through `staff_overview()` |
 | Class bookings and waitlist places | `bookings` | |
 | Workouts, sets, notes, achievements | `workouts`, `workout_sets`, `member_achievements` | Schema only; no screens yet. Free-text notes could contain health details |
 | Instructor names | `class_sessions.instructor` | |
