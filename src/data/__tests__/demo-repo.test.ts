@@ -262,6 +262,92 @@ describe('DemoGymRepo classes', () => {
     expect(view.mine).toEqual({ status: 'booked', position: null });
   });
 
+  it('records a promotion for the promoted member, handed out once', async () => {
+    const { repo, tiny } = classSetup();
+    const [jordan, taylor] = await repo.listDemoStudents();
+    await repo.bookClass(jordan.id, tiny.id);
+    await repo.bookClass(taylor.id, tiny.id);
+    expect(await repo.takePromotions(taylor.id)).toEqual([]);
+
+    await repo.cancelBooking(jordan.id, tiny.id);
+    expect(await repo.takePromotions(jordan.id)).toEqual([]);
+    expect(await repo.takePromotions(taylor.id)).toEqual([{ sessionId: 'tiny', name: 'Tiny Class', startsAt: tiny.startsAt }]);
+    expect(await repo.takePromotions(taylor.id)).toEqual([]);
+  });
+
+  it('records no promotion when a waitlisted member leaves', async () => {
+    const { repo, tiny } = classSetup();
+    const [jordan, taylor] = await repo.listDemoStudents();
+    await repo.bookClass(jordan.id, tiny.id);
+    await repo.bookClass(taylor.id, tiny.id);
+    await repo.cancelBooking(taylor.id, tiny.id);
+    expect(await repo.takePromotions(jordan.id)).toEqual([]);
+    expect(await repo.takePromotions(taylor.id)).toEqual([]);
+  });
+
+  it('demo hook: another student cancels so the waitlisted member gets the spot', async () => {
+    const { repo, tiny } = classSetup();
+    const [jordan, taylor] = await repo.listDemoStudents();
+    await repo.bookClass(jordan.id, tiny.id);
+    await repo.bookClass(taylor.id, tiny.id);
+    const listener = jest.fn();
+    repo.subscribe(listener);
+
+    repo.releaseSpotsFor(taylor.id, tiny.id);
+    const [view] = await repo.getMyClasses(taylor.id);
+    expect(view.mine).toEqual({ status: 'booked', position: null });
+    expect(await repo.getMyClasses(jordan.id)).toEqual([]);
+    expect(await repo.takePromotions(taylor.id)).toHaveLength(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Already booked: nothing more happens.
+    repo.releaseSpotsFor(taylor.id, tiny.id);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('demo hook: reaches a member further back in a seeded waitlist', async () => {
+    const { repo } = classSetup();
+    const [jordan] = await repo.listDemoStudents();
+    // A seeded class that's full of other students.
+    const week = await Promise.all(['2026-12-09', '2026-12-10', '2026-12-11'].map((d) => repo.getSchedule(d, jordan.id)));
+    const full = week.flat().find((s) => s.booked >= s.capacity && s.waiting < 10);
+    expect(full).toBeDefined();
+    expect(await repo.bookClass(jordan.id, full!.id)).toMatchObject({ status: 'waitlisted' });
+
+    repo.releaseSpotsFor(jordan.id, full!.id);
+    const mine = await repo.getMyClasses(jordan.id);
+    expect(mine.find((s) => s.id === full!.id)?.mine?.status).toBe('booked');
+    expect(await repo.takePromotions(jordan.id)).toMatchObject([{ sessionId: full!.id }]);
+  });
+
+  it('simulates a freed spot after the configured delay', async () => {
+    jest.useFakeTimers();
+    try {
+      const repo = new DemoGymRepo({ clock: () => START, initialCrowd: 0, withHistory: false, simulateWaitlistMs: 5000 });
+      repo.addSession({
+        id: 'tiny',
+        classId: 'tiny',
+        name: 'Tiny Class',
+        category: 'strength',
+        instructor: 'Coach',
+        room: 'Studio Z',
+        startsAt: START + 3 * HOUR,
+        endsAt: START + 4 * HOUR,
+        capacity: 1,
+        cancelled: false,
+      });
+      const [jordan, taylor] = await repo.listDemoStudents();
+      await repo.bookClass(jordan.id, 'tiny');
+      await repo.bookClass(taylor.id, 'tiny');
+      jest.advanceTimersByTime(4999);
+      expect(await repo.takePromotions(taylor.id)).toEqual([]);
+      jest.advanceTimersByTime(1);
+      expect(await repo.takePromotions(taylor.id)).toMatchObject([{ sessionId: 'tiny' }]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('lets a member rebook after cancelling', async () => {
     const { repo, tiny } = classSetup();
     const [jordan] = await repo.listDemoStudents();

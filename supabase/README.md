@@ -50,6 +50,7 @@ back, and it builds its own data, so the seed doesn't affect results.
 | 006-class-session-counts | Counts, the 14-day cap, members only |
 | 007-busy-times | A known dataset whose expected numbers come from `src/lib/busy-times.ts` |
 | 008-hardening | Checks across the whole schema: empty `search_path` on every security definer function, no `anon` execute, RLS on every table, no `using (true)`, the sign-up hook |
+| 009-notification-outbox | `cancel_booking` queues a `waitlist_promoted` row for the promoted member (and only then); app roles can't touch `notification_outbox` |
 
 `000-setup.sql` creates an always-allow `public.rate_limit_hit` only if the
 real one (from `20261211000000_scan_hardening.sql`) isn't there.
