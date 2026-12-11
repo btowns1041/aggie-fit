@@ -3,7 +3,8 @@ import type { BusyHour } from '@/lib/busy-times';
 import type { MemberStatus } from '@/lib/checkin';
 import type { CheckInMethod, ScanInput, ScanOutcome } from '@/lib/process-scan';
 
-export type MemberRole = 'student' | 'staff' | 'kiosk';
+/** admin = staff plus member management (migration 20261211010000_admin_role.sql). */
+export type MemberRole = 'student' | 'staff' | 'admin' | 'kiosk';
 
 export type Member = {
   id: string;

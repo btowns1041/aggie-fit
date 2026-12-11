@@ -332,6 +332,44 @@ describe('scans', () => {
   });
 });
 
+describe('kiosk staff features', () => {
+  it('explains staff-only Banner ID entry instead of blaming the account', async () => {
+    const context = { status: 403, json: async () => ({ error: 'staff_only' }) };
+    const { repo } = fakeClient({ invoke: { data: null, error: { name: 'FunctionsHttpError', context } } });
+    expect(await repo.processScan({ type: 'manual', bannerId: '000000001' })).toMatchObject({
+      status: 'denied',
+      message: expect.stringContaining('for staff'),
+      member: null,
+    });
+  });
+
+  it('rotates a QR secret through rotate_qr_secret and surfaces failures', async () => {
+    const { repo, client } = fakeClient();
+    await repo.rotateQrSecret('member-1');
+    expect(client.rpc).toHaveBeenCalledWith('rotate_qr_secret', { p_member_id: 'member-1' });
+
+    const denied = fakeClient({ rpcs: { rotate_qr_secret: sqlError('forbidden') } });
+    await expect(denied.repo.rotateQrSecret('someone-else')).rejects.toBeTruthy();
+  });
+
+  it.each([
+    ['staff', 'active', true],
+    ['admin', 'active', true],
+    ['kiosk', 'active', false],
+    ['student', 'active', false],
+    ['staff', 'suspended', false],
+  ])('unlocks manual entry for %s / %s: %s', async (role, status, expected) => {
+    const { repo } = fakeClient({ tables: { members: [ok({ role, status })] } });
+    expect(await repo.unlockManualEntry('any-pin')).toBe(expected);
+  });
+
+  it('keeps manual entry locked when signed out', async () => {
+    const { repo, client } = fakeClient();
+    client.auth.getUser.mockResolvedValueOnce(ok({ user: null }));
+    expect(await repo.unlockManualEntry('2468')).toBe(false);
+  });
+});
+
 describe('sign-in', () => {
   it('uses the already-linked member without claiming again', async () => {
     const { repo, client, filters } = fakeClient({ tables: { members: [ok(memberRow)] } });

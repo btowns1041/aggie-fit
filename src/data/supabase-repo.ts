@@ -162,6 +162,7 @@ const SCAN_ERROR_MESSAGES: Record<string, string> = {
   invalid_input: 'That code couldn’t be read. Try again.',
   invalid_json: 'That code couldn’t be read. Try again.',
   rate_limited: 'Too many scans. Wait a moment and try again.',
+  staff_only: 'Banner ID entry is for staff. Ask someone at the desk.',
   network: 'Can’t reach the server. Check the kiosk’s connection.',
   server_error: 'Check-in failed. Try again or check in manually.',
 };
@@ -316,6 +317,33 @@ export class SupabaseGymRepo implements GymRepo {
     return row.secret;
   }
 
+  /** public.rotate_qr_secret(): members reset their own code; staff and admins anyone's (S-11). */
+  async rotateQrSecret(memberId: string): Promise<void> {
+    check(await this.client.rpc('rotate_qr_secret', { p_member_id: memberId }));
+  }
+
+  /**
+   * Supabase mode has no PIN: manual entry unlocks only when the signed-in
+   * account is active staff or admin. The check-in Edge Function enforces the
+   * same rule server-side, so this only decides what the kiosk shows.
+   */
+  async unlockManualEntry(_pin: string): Promise<boolean> {
+    try {
+      const { data, error } = await this.client.auth.getUser();
+      if (error || !data.user) return false;
+      const row = check(
+        await this.client
+          .from('members')
+          .select('role, status')
+          .eq('auth_user_id', data.user.id)
+          .maybeSingle<{ role: Member['role']; status: Member['status'] }>(),
+      );
+      return !!row && row.status === 'active' && (row.role === 'staff' || row.role === 'admin');
+    } catch {
+      return false;
+    }
+  }
+
   async getOpenVisit(memberId: string): Promise<Visit | null> {
     const row = check(
       await this.client
@@ -366,6 +394,7 @@ export class SupabaseGymRepo implements GymRepo {
       title: 'Check-in failed',
       message: SCAN_ERROR_MESSAGES[code] ?? SCAN_ERROR_MESSAGES.server_error,
       occupancy: this.lastOccupancy,
+      member: null,
     });
     let result: { data: unknown; error: unknown };
     try {

@@ -128,7 +128,7 @@ Deno.serve(async (req) => {
     .select('id, role, status')
     .eq('auth_user_id', userData.user.id)
     .maybeSingle();
-  if (!scanner || scanner.status !== 'active' || !['kiosk', 'staff'].includes(scanner.role)) {
+  if (!scanner || scanner.status !== 'active' || !['kiosk', 'staff', 'admin'].includes(scanner.role)) {
     return json({ error: 'forbidden' }, 403);
   }
 
@@ -166,7 +166,7 @@ Deno.serve(async (req) => {
   try {
     if (!(await underLimit('scan', SCAN_RATE_LIMIT))) return await limited(SCAN_RATE_LIMIT);
     if (input.type === 'manual') {
-      if (scanner.role !== 'staff') return json({ error: 'staff_only', ...staffOnlyOutcome(await occupancy()) }, 403);
+      if (scanner.role !== 'staff' && scanner.role !== 'admin') return json({ error: 'staff_only', ...staffOnlyOutcome(await occupancy()) }, 403);
       if (!(await underLimit('manual', MANUAL_RATE_LIMIT))) return await limited(MANUAL_RATE_LIMIT);
     }
   } catch (error) {
