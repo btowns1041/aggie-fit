@@ -389,3 +389,62 @@ describe('DemoGymRepo classes', () => {
     expect(await repo.cancelBooking(jordan.id, tiny.id)).toMatchObject({ ok: false });
   });
 });
+
+describe('DemoGymRepo staff dashboard', () => {
+  it('has a staff persona that is not one of the members', async () => {
+    const repo = new DemoGymRepo({ clock: () => START });
+    const staff = await repo.getDemoStaff();
+    expect(staff).toMatchObject({ role: 'staff', status: 'active' });
+    expect(await repo.getMember(staff!.id)).toBeNull();
+  });
+
+  it('reports four weeks of check-ins, classes and denials from the seeded history', async () => {
+    const repo = new DemoGymRepo({ clock: () => START });
+    const o = await repo.getStaffOverview();
+    expect(o.daily).toHaveLength(28);
+    expect(o.daily.at(-1)!.date).toBe(o.today);
+    expect(o.dailyAverage).toBeGreaterThan(100);
+    expect(o.uniqueThisWeek).toBeGreaterThan(0);
+    expect(o.classTotals.sessions).toBeGreaterThan(50);
+    expect(o.classTotals.fillRate).toBeGreaterThan(0.3);
+    expect(o.classTotals.fillRate).toBeLessThanOrEqual(1);
+    // ~82% of booked students attend in the demo.
+    expect(o.classTotals.noShowRate).toBeGreaterThan(0.05);
+    expect(o.classTotals.noShowRate).toBeLessThan(0.35);
+    expect(o.denialGroups.find((g) => g.group === 'expired')!.count).toBeGreaterThan(20);
+  });
+
+  it('counts a live check-in today and a denied scan by its reason', async () => {
+    const { repo } = setup();
+    const before = await repo.getStaffOverview();
+    const [jordan, , morgan] = await repo.listDemoStudents();
+    const listener = jest.fn();
+    repo.subscribe(listener);
+
+    await repo.processScan({ type: 'barcode', data: jordan.cardBarcode, barcodeType: 'code128' });
+    await repo.processScan({ type: 'barcode', data: morgan.cardBarcode, barcodeType: 'code128' });
+
+    const after = await repo.getStaffOverview();
+    expect(after.todayCheckIns).toBe(before.todayCheckIns + 1);
+    expect(after.denialGroups.find((g) => g.group === 'expired')!.count).toBe(
+      before.denialGroups.find((g) => g.group === 'expired')!.count + 1,
+    );
+    expect(listener).toHaveBeenCalledTimes(2); // the dashboard refreshes on denials too
+  });
+
+  it('looks members up by name or Banner ID prefix with their status', async () => {
+    const { repo } = setup();
+    const [jordan, , morgan] = await repo.listDemoStudents();
+    await repo.processScan({ type: 'barcode', data: jordan.cardBarcode, barcodeType: 'code128' });
+
+    const byName = await repo.searchMembers('morgan lee');
+    expect(byName.find((m) => m.id === morgan.id)).toMatchObject({ status: 'expired', bannerId: morgan.bannerId });
+
+    const byId = await repo.searchMembers(jordan.bannerId);
+    expect(byId).toEqual([expect.objectContaining({ id: jordan.id, status: 'active', checkedIn: true })]);
+    expect(byId[0].lastVisitAt).toBe(START);
+
+    expect(await repo.searchMembers('j')).toEqual([]);
+    expect((await repo.searchMembers('000')).length).toBe(20);
+  });
+});

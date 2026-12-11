@@ -25,9 +25,10 @@ describe('createRepo', () => {
 
 describe('homeFor', () => {
   const member = (role: Member['role']) => ({ role }) as Member;
-  it('sends kiosk accounts to the scanner and everyone else to the student tabs', () => {
+  it('sends kiosk accounts to the scanner, staff and admins to the dashboard, students to their tabs', () => {
     expect(homeFor(member('kiosk'))).toBe('/kiosk');
     expect(homeFor(member('student'))).toBe('/(student)');
-    expect(homeFor(member('staff'))).toBe('/(student)');
+    expect(homeFor(member('staff'))).toBe('/staff');
+    expect(homeFor(member('admin'))).toBe('/staff');
   });
 });

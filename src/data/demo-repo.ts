@@ -13,6 +13,18 @@ import { isGymOpen, toCampusTime } from '@/lib/hours';
 import { MembershipInactiveError } from '@/lib/membership';
 import { countOccupancy } from '@/lib/occupancy';
 import {
+  aggregateCheckIns,
+  aggregateClasses,
+  aggregateDenials,
+  matchesMemberQuery,
+  MEMBER_SEARCH_LIMIT,
+  parseMemberQuery,
+  summarizeStaffStats,
+  type DenialEvent,
+  type MemberSummary,
+  type StaffOverview,
+} from '@/lib/staff-stats';
+import {
   describeOutcome,
   MANUAL_RATE_LIMIT,
   rateLimitedOutcome,
@@ -28,8 +40,11 @@ import {
 import {
   buildDemoBookings,
   buildDemoHistory,
+  buildDemoDenials,
   buildDemoMembers,
+  buildDemoPastClasses,
   buildDemoSchedule,
+  DEMO_STAFF,
   demoQrSecret,
   seededRandom,
 } from './demo-seed';
@@ -114,6 +129,11 @@ export class DemoGymRepo implements GymRepo {
   private readonly limiter = new FixedWindowLimiter();
   private readonly promotions = new Map<string, ClassPromotion[]>();
   private readonly simulateWaitlistMs: number | null;
+  /** Finished classes from before today, for the staff dashboard only. */
+  private readonly pastSessions: ClassSession[] = [];
+  private readonly pastBookings: Booking[] = [];
+  /** Denied scans, like public.scan_denials. */
+  private readonly denials: DenialEvent[] = [];
 
   constructor({
     clock = Date.now,
@@ -128,11 +148,19 @@ export class DemoGymRepo implements GymRepo {
     this.gymOpen = gymOpen;
     this.members = buildDemoMembers();
     const today = toCampusTime(clock()).date;
-    if (withHistory) this.visits.push(...buildDemoHistory(this.members, today));
+    if (withHistory) {
+      this.visits.push(...buildDemoHistory(this.members, today));
+      this.denials.push(...buildDemoDenials(today));
+    }
     this.seedCrowd(initialCrowd);
     if (withClasses) {
       this.sessions.push(...buildDemoSchedule(today));
       this.bookings.push(...buildDemoBookings(this.members, this.sessions, clock()));
+      if (withHistory) {
+        const past = buildDemoPastClasses(this.members, today);
+        this.pastSessions.push(...past.sessions);
+        this.pastBookings.push(...past.bookings);
+      }
     }
   }
 
@@ -180,6 +208,10 @@ export class DemoGymRepo implements GymRepo {
 
   async listDemoStudents() {
     return this.members.slice(0, 3);
+  }
+
+  async getDemoStaff() {
+    return DEMO_STAFF;
   }
 
   async getMember(id: string) {
@@ -261,7 +293,8 @@ export class DemoGymRepo implements GymRepo {
     } else if (member && decision.action === 'check_out') {
       this.openVisitFor(member.id)!.checkedOutAt = now;
     }
-    if (decision.action === 'check_in' || decision.action === 'check_out') this.emit();
+    if (decision.action === 'deny') this.denials.push({ at: now, reason: decision.reason });
+    if (decision.action !== 'duplicate') this.emit();
 
     return describeOutcome(resolved, occupancy());
   }
@@ -406,6 +439,48 @@ export class DemoGymRepo implements GymRepo {
     const queue = this.promotions.get(memberId) ?? [];
     this.promotions.delete(memberId);
     return queue;
+  }
+
+  // ── Staff ──────────────────────────────────────────────────────────────
+  // The demo has no accounts, so these don't check a role; the route is
+  // guarded by the demo staff persona's role instead. Supabase checks is_staff().
+
+  async getStaffOverview(): Promise<StaffOverview> {
+    const now = this.clock();
+    return summarizeStaffStats({
+      ...aggregateCheckIns(this.visits, now),
+      classes: aggregateClasses(
+        [...this.pastSessions, ...this.sessions],
+        [...this.pastBookings, ...this.bookings],
+        this.visits,
+        now,
+      ),
+      denials: aggregateDenials(this.denials, now),
+    });
+  }
+
+  async searchMembers(query: string): Promise<MemberSummary[]> {
+    const parsed = parseMemberQuery(query);
+    if (!parsed) return [];
+    const now = this.clock();
+    return this.members
+      .filter((m) => matchesMemberQuery(m, parsed))
+      .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))
+      .slice(0, MEMBER_SEARCH_LIMIT)
+      .map((m) => {
+        const visits = this.visits.filter((v) => v.memberId === m.id && v.checkedInAt <= now);
+        const open = this.openVisitFor(m.id);
+        return {
+          id: m.id,
+          firstName: m.firstName,
+          lastName: m.lastName,
+          bannerId: m.bannerId,
+          role: m.role,
+          status: m.status,
+          lastVisitAt: visits.length ? Math.max(...visits.map((v) => v.checkedInAt)) : null,
+          checkedIn: !!open && countOccupancy([open], now) > 0,
+        };
+      });
   }
 
   subscribe(listener: () => void) {

@@ -31,14 +31,16 @@ export default function IndexScreen() {
 function DemoWelcome({ warning }: { warning: string | null }) {
   const { repo, signInDemo } = useSession();
   const [students, setStudents] = useState<Member[]>([]);
+  const [staff, setStaff] = useState<Member | null>(null);
 
   useEffect(() => {
     repo.listDemoStudents().then(setStudents);
+    repo.getDemoStaff().then(setStaff);
   }, [repo]);
 
   const enterAs = (member: Member) => {
     signInDemo(member);
-    router.replace('/(student)');
+    router.replace(homeFor(member));
   };
 
   return (
@@ -86,6 +88,24 @@ function DemoWelcome({ warning }: { warning: string | null }) {
           />
         ))}
       </Section>
+
+      {staff ? (
+        <Section header="Campus Rec staff" footer="Usage numbers, class fill rates, denied scans and member lookup. Staff and admins only.">
+          <ListRow
+            title="Staff Dashboard"
+            subtitle={`Continue as ${staff.firstName} ${staff.lastName}, staff`}
+            accessibilityLabel={`Open the staff dashboard as ${staff.firstName} ${staff.lastName}`}
+            onPress={() => enterAs(staff)}
+            chevron
+            leading={
+              <IconTile
+                name={{ ios: 'chart.bar.xaxis', android: 'bar_chart', web: 'bar_chart' }}
+                background={Brand.blueDark}
+              />
+            }
+          />
+        </Section>
+      ) : null}
 
       <Section header="Front desk" footer="Turns this device into the check-in station. Best on an iPad.">
         <ListRow
