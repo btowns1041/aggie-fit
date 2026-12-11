@@ -48,7 +48,7 @@ export default function TodayScreen() {
   const avatar = (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`Signed in as ${member.firstName} ${member.lastName}. Switch student`}
+      accessibilityLabel={`Signed in as ${member.firstName} ${member.lastName}. Sign out`}
       onPress={() => {
         signOut();
         router.replace('/');
@@ -110,7 +110,11 @@ export default function TodayScreen() {
           <ListRow
             title={nextClass.name}
             subtitle={`${upNextFormat.format(nextClass.startsAt)} · ${nextClass.room}${
-              nextClass.mine?.status === 'waitlisted' ? ` · Waitlist #${nextClass.mine.position}` : ''
+              nextClass.mine?.status === 'waitlisted'
+                ? nextClass.mine.position
+                  ? ` · Waitlist #${nextClass.mine.position}`
+                  : ' · Waitlisted'
+                : ''
             }`}
             leading={<IconTile name={{ ios: 'calendar', android: 'event', web: 'event' }} background={Brand.gold} />}
             onPress={() => router.push('/(student)/classes')}
