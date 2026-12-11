@@ -174,14 +174,16 @@ export default function ClassesScreen() {
         ) : schedule.length === 0 ? (
           <ListRow title="No classes this day" subtitle="Open gym and courts are available during open hours." />
         ) : (
+          // Rows get primitives and one shared callback, so the 30-second clock
+          // only re-renders the rows whose started/ended state actually flips.
           schedule.map((c) => (
             <ClassRow
               key={c.id}
               session={c}
-              now={now}
+              started={c.startsAt <= now}
+              ended={c.endsAt <= now}
               pending={pending === c.id}
-              onBook={() => act(c, 'book')}
-              onCancel={() => act(c, 'cancel')}
+              onAct={act}
             />
           ))
         )}
@@ -204,16 +206,17 @@ function StatusPill({ session }: { session: ScheduledClass }) {
 
 type ClassRowProps = {
   session: ScheduledClass;
-  now: number;
+  started: boolean;
+  ended: boolean;
   pending: boolean;
-  onBook: () => void;
-  onCancel: () => void;
+  onAct: (session: ScheduledClass, action: 'book' | 'cancel') => void;
 };
 
-function ClassRow({ session: c, now, pending, onBook, onCancel }: ClassRowProps) {
+function ClassRow({ session: c, started, ended, pending, onAct }: ClassRowProps) {
   const theme = useTheme();
+  const onBook = () => onAct(c, 'book');
+  const onCancel = () => onAct(c, 'cancel');
   const minutes = Math.round((c.endsAt - c.startsAt) / 60_000);
-  const started = c.startsAt <= now;
   const left = c.capacity - c.booked;
   const full = left <= 0;
   const scarce = full || left <= 3;
@@ -239,7 +242,7 @@ function ClassRow({ session: c, now, pending, onBook, onCancel }: ClassRowProps)
   else if (started)
     action = (
       <ThemedText type="footnote" themeColor="textTertiary">
-        {c.endsAt <= now ? 'Ended' : 'Started'}
+        {ended ? 'Ended' : 'Started'}
       </ThemedText>
     );
   else if (c.mine)
@@ -295,21 +298,16 @@ function ClassRow({ session: c, now, pending, onBook, onCancel }: ClassRowProps)
 }
 
 const styles = StyleSheet.create({
-  days: { flexDirection: 'row', borderRadius: Radius.row, padding: 3 },
-  day: { flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: Radius.row - 3, gap: 1 },
-  daySelected: {
-    shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
-  },
+  days: { flexDirection: 'row', borderRadius: Radius.row, borderCurve: 'continuous', padding: 3 },
+  day: { flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: Radius.row - 3, borderCurve: 'continuous', gap: 1 },
+  daySelected: { boxShadow: '0 1px 4px rgba(0, 0, 0, 0.12)' },
   notice: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
     padding: Spacing.three,
     borderRadius: Radius.row,
+    borderCurve: 'continuous',
   },
   pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: Radius.pill },
   classRow: {

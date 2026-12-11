@@ -137,14 +137,18 @@ export function isGymOpen(nowMs: number): boolean {
   return !!hours && minutes >= hours.open && minutes < hours.close;
 }
 
+let campusDateFormatter: Intl.DateTimeFormat | null = null;
+
 /** e.g. "Tuesday, December 8", in campus time. */
 export function campusDateLabel(nowMs: number): string {
-  return new Intl.DateTimeFormat('en-US', {
+  // Called on every Today-screen render; build the formatter once.
+  campusDateFormatter ??= new Intl.DateTimeFormat('en-US', {
     timeZone: CAMPUS_TIME_ZONE,
     weekday: 'long',
     month: 'long',
     day: 'numeric',
-  }).format(new Date(nowMs));
+  });
+  return campusDateFormatter.format(new Date(nowMs));
 }
 
 export function formatMinutes(minutes: number): string {

@@ -53,7 +53,7 @@ function DemoWelcome({ warning }: { warning: string | null }) {
         </ThemedText>
       </View>
 
-      {warning && (
+      {warning ? (
         <Section>
           <SectionBody>
             <ThemedText type="footnote" themeColor="textSecondary" accessibilityRole="alert">
@@ -61,7 +61,7 @@ function DemoWelcome({ warning }: { warning: string | null }) {
             </ThemedText>
           </SectionBody>
         </Section>
-      )}
+      ) : null}
 
       <Section
         header="Demo students"
@@ -113,6 +113,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     borderBottomWidth: 5,
     borderBottomColor: Brand.gold,
+    borderCurve: 'continuous',
   },
   avatar: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
 });
