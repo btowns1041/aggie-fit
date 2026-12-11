@@ -1,5 +1,6 @@
 {
   "imports": {
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.120.0",
     "@noble/hashes/": "npm:/@noble/hashes@2.5.0/"
   }
 }

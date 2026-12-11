@@ -1,24 +1,85 @@
 // Aggie Fit check-in Edge Function (Deno).
+//
 // Called by the front-desk kiosk. Verifies the caller is a kiosk or staff
-// account, runs the same resolveScan() rules the app's tests cover, and writes
-// the check-in with the service role. Returns only the member's first name.
+// account, runs the same resolveScan() rules the app's Jest tests cover, and
+// writes the check-in with the service role. Returns only the member's first
+// name and photo.
+//
+// ── Security hardening, 2026-12-10 review ────────────────────────────────
+// S-03  Banner ID entry ({ type: 'manual' }) is staff-only. A kiosk account can
+//       only scan app codes and cards; manual entry from any other role gets
+//       403 with a "Staff only" outcome. An unknown and a malformed Banner ID
+//       get the identical not_found answer, so IDs cannot be probed.
+// S-04  Rate limits per scanner account, using public.rate_limit_hit() from
+//       migration 20261211000000_scan_hardening.sql (service_role only):
+//         checkin:scan:<scanner id>    60 per minute, every request
+//         checkin:manual:<scanner id>   5 per minute, Banner ID entry
+//       Over the limit → 429, a Retry-After header (the window length, an upper
+//       bound) and a "Too many scans" outcome. If the limiter itself fails the
+//       function fails closed with 503.
+// S-05  App QR codes are single-use. resolveScan() calls consume_qr_window(),
+//       which atomically records member_qr_secrets.last_used_window; a token
+//       whose window is at or below it is denied as code_used.
+// S-06  members.photo_url is selected and returned with the first name for
+//       check-ins, check-outs and duplicates so staff can match the face. A
+//       card barcode is a fixed ID that can be copied; the photo is the check.
+// S-11  Secrets are rotated by public.rotate_qr_secret() (called by the app,
+//       not by this function). A rotated secret fails old codes as invalid_code.
+// S-13  Strict CORS (cors.ts): exact origins from CHECKIN_ALLOWED_ORIGINS,
+//       OPTIONS preflight, never `*`.
+// D-05  Dependencies are pinned to exact versions in deno.json. Supabase's
+//       docs do not mention deno.lock for deploys; generate one with
+//       `deno cache --lock=deno.lock index.ts` once Deno is available.
+// D-06  The rules are imported from ../_shared/, generated copies of src/lib
+//       made by scripts/sync-edge-shared.mjs. Supabase documents shared code
+//       only inside supabase/functions/ (an "_"-prefixed folder); bundling of
+//       imports from outside it (../../../src/lib) is undocumented, so the
+//       function no longer relies on it. A Jest test fails if the copies drift.
+//
+// Secrets: SUPABASE_URL and the service key are provided by Supabase.
+// Set CHECKIN_ALLOWED_ORIGINS yourself (see cors.ts).
 //
 // Deploy: npx supabase functions deploy check-in
-import { createClient } from 'npm:@supabase/supabase-js@2';
+//
+// UNVERIFIED: none of this has run under Deno or against Postgres yet.
+import { createClient } from '@supabase/supabase-js';
 
-import { isGymOpen } from '../../../src/lib/hours.ts';
+import { isGymOpen } from '../_shared/hours.ts';
 import {
   describeOutcome,
+  MANUAL_RATE_LIMIT,
+  rateLimitedOutcome,
   resolveScan,
+  SCAN_RATE_LIMIT,
+  staffOnlyOutcome,
   type ScanInput,
   type ScanLookup,
   type ScanMember,
-} from '../../../src/lib/process-scan.ts';
+  type ScanOutcome,
+} from '../_shared/process-scan.ts';
+import { checkCors, parseAllowedOrigins } from './cors.ts';
 
 const MAX_DATA_LENGTH = 256;
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+// Read once at cold start. A bad value (e.g. "*") throws here, so the function
+// refuses to boot rather than run with loose CORS.
+const ALLOWED_ORIGINS = parseAllowedOrigins(Deno.env.get('CHECKIN_ALLOWED_ORIGINS'));
+
+/** The service-role key: the new SUPABASE_SECRET_KEYS (JSON, "default" entry) or the legacy key. */
+function serviceKey(): string {
+  const keys = Deno.env.get('SUPABASE_SECRET_KEYS');
+  if (keys) {
+    try {
+      const parsed = JSON.parse(keys) as Record<string, string>;
+      if (parsed.default) return parsed.default;
+    } catch {
+      // Not JSON: fall through to the legacy variable.
+    }
+  }
+  const legacy = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!legacy) throw new Error('No service key in SUPABASE_SECRET_KEYS or SUPABASE_SERVICE_ROLE_KEY');
+  return legacy;
+}
 
 function parseInput(body: unknown): ScanInput | null {
   if (typeof body !== 'object' || body === null) return null;
@@ -38,16 +99,26 @@ function parseInput(body: unknown): ScanInput | null {
   return null;
 }
 
-type MemberRow = { id: string; first_name: string; status: ScanMember['status'] };
+type MemberRow = { id: string; first_name: string; status: ScanMember['status']; photo_url: string | null };
 
 Deno.serve(async (req) => {
-  if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  // 0. CORS first, so even errors carry the right headers for allowed origins.
+  const cors = checkCors(req, ALLOWED_ORIGINS);
+  const json = (body: unknown, status = 200, extra: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...cors.headers, ...extra, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    });
 
-  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
-    auth: { persistSession: false },
+  if (!cors.ok) return json({ error: 'origin_not_allowed' }, 403);
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors.headers });
+  if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, { Allow: 'POST, OPTIONS' });
+
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey(), {
+    auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  // 1. Only signed-in kiosk or staff accounts may record check-ins.
+  // 1. Only signed-in, active kiosk or staff accounts may record check-ins.
   const jwt = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
   if (!jwt) return json({ error: 'unauthorized' }, 401);
   const { data: userData, error: userError } = await admin.auth.getUser(jwt);
@@ -71,10 +142,42 @@ Deno.serve(async (req) => {
   const input = parseInput(body);
   if (!input) return json({ error: 'invalid_input' }, 400);
 
-  // 3. Resolve with the shared rules.
-  const columns = 'id, first_name, status';
+  const occupancy = async () => {
+    const { data } = await admin.from('facility_status').select('occupancy').single();
+    return data?.occupancy ?? 0;
+  };
+
+  // 3. Rate limits (S-04) and staff-only manual entry (S-03).
+  //    Same order as DemoGymRepo.processScan: every scan counts, then role, then manual.
+  const underLimit = async (kind: 'scan' | 'manual', rule: { limit: number; windowSeconds: number }) => {
+    const { data, error } = await admin.rpc('rate_limit_hit', {
+      p_key: `checkin:${kind}:${scanner.id}`,
+      p_limit: rule.limit,
+      p_window: `${rule.windowSeconds} seconds`,
+    });
+    if (error) throw new Error(`rate_limit_hit failed: ${error.message}`);
+    return data === true;
+  };
+  const limited = async (rule: { windowSeconds: number }) =>
+    json({ error: 'rate_limited', ...rateLimitedOutcome(rule.windowSeconds, await occupancy()) } satisfies ScanOutcome & { error: string }, 429, {
+      'Retry-After': String(rule.windowSeconds),
+    });
+
+  try {
+    if (!(await underLimit('scan', SCAN_RATE_LIMIT))) return await limited(SCAN_RATE_LIMIT);
+    if (input.type === 'manual') {
+      if (scanner.role !== 'staff') return json({ error: 'staff_only', ...staffOnlyOutcome(await occupancy()) }, 403);
+      if (!(await underLimit('manual', MANUAL_RATE_LIMIT))) return await limited(MANUAL_RATE_LIMIT);
+    }
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    return json({ error: 'unavailable' }, 503); // fail closed
+  }
+
+  // 4. Resolve with the shared rules.
+  const columns = 'id, first_name, status, photo_url';
   const toScanMember = (row: MemberRow | null): ScanMember | null =>
-    row ? { id: row.id, firstName: row.first_name, status: row.status } : null;
+    row ? { id: row.id, firstName: row.first_name, status: row.status, photoUrl: row.photo_url } : null;
   const memberBy = async (column: 'id' | 'card_barcode' | 'banner_id', value: string) => {
     const { data, error } = await admin.from('members').select(columns).eq(column, value).maybeSingle<MemberRow>();
     if (error) throw new Error(`member lookup failed: ${error.message}`);
@@ -89,6 +192,11 @@ Deno.serve(async (req) => {
       const { data, error } = await admin.from('member_qr_secrets').select('secret').eq('member_id', memberId).maybeSingle();
       if (error) throw new Error(`secret lookup failed: ${error.message}`);
       return data?.secret ?? null;
+    },
+    consumeQrWindow: async (memberId, window) => {
+      const { data, error } = await admin.rpc('consume_qr_window', { p_member_id: memberId, p_window: window });
+      if (error) throw new Error(`consume_qr_window failed: ${error.message}`);
+      return data === true;
     },
     getOpenVisitStart: async (memberId) => {
       const { data, error } = await admin
@@ -113,7 +221,7 @@ Deno.serve(async (req) => {
   }
   const { member, decision, method } = resolved;
 
-  // 4. Write.
+  // 5. Write.
   if (member && decision.action === 'check_in') {
     if (decision.closeStaleVisit) {
       const { error } = await admin.rpc('refresh_occupancy');
@@ -141,6 +249,5 @@ Deno.serve(async (req) => {
     }
   }
 
-  const { data: status } = await admin.from('facility_status').select('occupancy').single();
-  return json(describeOutcome(resolved, status?.occupancy ?? 0));
+  return json(describeOutcome(resolved, await occupancy()));
 });

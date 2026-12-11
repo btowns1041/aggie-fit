@@ -7,7 +7,11 @@
  *   - signature: first 16 hex chars of HMAC-SHA256(secret, "<memberId>.<window>")
  *
  * A screenshot stops working after about a minute, so a member cannot
- * hand their code to someone else. Shared by the app (to draw the code),
+ * hand their code to someone else. On top of that the backend remembers the
+ * last window it accepted per member (member_qr_secrets.last_used_window), so
+ * each code is single-use: a code photographed over a shoulder and scanned
+ * after its owner fails as `code_used`. A member can rotate their secret from
+ * the app to invalidate every code drawn with the old one. Shared by the app (to draw the code),
  * the demo backend and the Supabase Edge Function (to verify it).
  */
 import { hmac } from '@noble/hashes/hmac.js';

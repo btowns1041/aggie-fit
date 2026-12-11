@@ -1,0 +1,4 @@
+{
+  "comment": "src/lib files the check-in Edge Function needs. scripts/sync-edge-shared.mjs copies them into supabase/functions/_shared/; src/lib/__tests__/edge-shared-sync.test.ts fails if the copies drift.",
+  "files": ["checkin.ts", "hours.ts", "process-scan.ts", "qr-token.ts", "scan.ts"]
+}

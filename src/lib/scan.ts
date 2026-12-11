@@ -5,6 +5,12 @@
  * ASSUMPTION: the physical card's barcode holds a short alphanumeric ID
  * (for the demo, the 9-digit Banner ID). Confirm against a real card
  * before launch and adjust CARD_BARCODE_TYPES / CARD_VALUE_PATTERN.
+ *
+ * SECURITY (S-06): a card barcode is a fixed ID. It never changes, so a photo
+ * or photocopy of someone's card scans exactly like the card. Unlike the app's
+ * QR code it cannot be made single-use. The mitigation is human: on every
+ * successful card scan the kiosk shows the member's photo large, and the desk
+ * attendant compares it with the person in front of them.
  */
 import { isQrToken, parseQrToken, type ParsedQrToken } from './qr-token.ts';
 
