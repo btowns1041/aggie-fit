@@ -15,7 +15,7 @@ import type { AppSupabaseClient } from '@/lib/supabase';
 
 import { NCAT_EMAIL_PATTERN } from './data-mode';
 
-import type { BookingResult, GymRepo, Member, Occupancy, ScheduledClass, Visit } from './types';
+import type { BookingResult, ClassPromotion, GymRepo, Member, Occupancy, ScheduledClass, Visit } from './types';
 
 // ── Errors ────────────────────────────────────────────────────────────────
 
@@ -590,6 +590,16 @@ export class SupabaseGymRepo implements GymRepo {
       position: null,
       message: own?.status === 'waitlisted' ? `Left the waitlist for ${name}.` : `Cancelled ${name}.`,
     };
+  }
+
+  /**
+   * Promotions happen inside another member's cancel_booking() call, which
+   * queues a row in notification_outbox for a push sender (see
+   * docs/notifications.md). There's no in-app feed in this mode; the promoted
+   * class shows as booked on the next refresh and gets its local reminder.
+   */
+  async takePromotions(_memberId: string): Promise<ClassPromotion[]> {
+    return [];
   }
 
   // ── Live updates ─────────────────────────────────────────────────────

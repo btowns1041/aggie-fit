@@ -38,6 +38,13 @@ export type ScheduledClass = ClassSession & {
   mine: { status: 'booked' | 'waitlisted'; position: number | null } | null;
 };
 
+/**
+ * A waitlisted member got a spot because someone cancelled. Demo mode shows
+ * these as an in-app banner; Supabase mode records them in
+ * public.notification_outbox for a push sender (docs/notifications.md).
+ */
+export type ClassPromotion = { sessionId: string; name: string; startsAt: number };
+
 export type BookingResult =
   | { ok: true; status: 'booked' | 'waitlisted' | 'cancelled'; position: number | null; message: string }
   | { ok: false; message: string };
@@ -90,6 +97,12 @@ export interface GymRepo {
   getMyClasses(memberId: string): Promise<ScheduledClass[]>;
   bookClass(memberId: string, sessionId: string): Promise<BookingResult>;
   cancelBooking(memberId: string, sessionId: string): Promise<BookingResult>;
+  /**
+   * Waitlist promotions the member hasn't been shown yet; each is returned
+   * once. Demo only: Supabase mode returns [] because the database queues
+   * promotions for push instead (notification_outbox).
+   */
+  takePromotions(memberId: string): Promise<ClassPromotion[]>;
   /** Called whenever check-ins or bookings change. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void;
 }

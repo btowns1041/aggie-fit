@@ -29,7 +29,7 @@ Demo Banner IDs and card numbers start with `000`, so they can never match a rea
 ## Demo script (2 minutes)
 
 1. **Welcome:** pick **Jordan Smith**. The home screen shows today's real Campus Rec hours, the live crowd meter, and **Usual busy times**: average crowd by hour from 4 weeks of (simulated) check-ins, with today's live count compared to normal. Tap a bar, switch days, or show it as a list.
-2. **Classes:** pick a day and tap **Book**. The class shows up under *Your classes* and as *Up next* on Today. Tap **Waitlist** on a full class (Lunch Spin is usually full) to get a place in line; cancelling a booked spot moves the next person in. The demo timetable is made up and follows the regular semester hours, even during finals and breaks.
+2. **Classes:** pick a day and tap **Book**. The class shows up under *Your classes* and as *Up next* on Today. Tap **Waitlist** on a full class (Lunch Spin is usually full) to get a place in line; cancelling a booked spot moves the next person in. The demo timetable is made up and follows the regular semester hours, even during finals and breaks. After your first booking the app offers a reminder 1 hour before each class (a switch at the bottom of Classes turns them off). In the demo, about 8 seconds after you join a waitlist another student "cancels" and a banner says you got the spot. See [docs/notifications.md](docs/notifications.md).
 3. **My Card:** the QR code changes every 30 s. A screenshot stops working, so members can't share it.
 4. **Kiosk:** hold Jordan's code up to the camera, or tap **Jordan's phone**. The kiosk shows green "Welcome, Jordan!" and the count goes up by one.
 5. Tap **Taylor's card**: the physical-card path.

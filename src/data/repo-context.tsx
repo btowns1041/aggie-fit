@@ -38,10 +38,13 @@ const SessionContext = createContext<SessionValue | null>(null);
 
 let sharedRepo: GymRepo | null = null;
 
+/** Demo: how long after joining a waitlist a spot "opens up" (shows the promotion banner). */
+const DEMO_WAITLIST_MS = 8_000;
+
 /** One repo per app run. Demo mode never creates a Supabase client. */
 export function createRepo(config: ReadyConfig): GymRepo {
   return config.mode === 'demo'
-    ? new DemoGymRepo()
+    ? new DemoGymRepo({ simulateWaitlistMs: DEMO_WAITLIST_MS })
     : new SupabaseGymRepo(createSupabaseClient(config.url, config.anonKey));
 }
 

@@ -1,15 +1,18 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, Switch, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { Button, Icon, ListRow, Screen, Section } from '@/components/ui';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useMyClasses, useSchedule, useSession } from '@/data/repo-context';
-import type { ScheduledClass } from '@/data/types';
+import type { ClassPromotion, ScheduledClass } from '@/data/types';
+import { useClassReminders, type ClassReminders } from '@/hooks/use-class-reminders';
 import { useTheme } from '@/hooks/use-theme';
 import { MAX_WAITLIST, spotsLabel } from '@/lib/booking';
+import { leadLabel, REMINDER_LEAD_MS } from '@/lib/class-reminders';
 import { addDays, toCampusTime, weekdayOf } from '@/lib/hours';
 
 const DAYS_SHOWN = 7;
@@ -41,6 +44,14 @@ const haptic = (type: Haptics.NotificationFeedbackType) => {
 
 type Notice = { tone: 'success' | 'info' | 'error'; message: string };
 
+const LEAD = leadLabel(REMINDER_LEAD_MS);
+
+function promotionMessage(promotions: ClassPromotion[]): string {
+  const [first, ...rest] = promotions;
+  const more = rest.length === 0 ? '' : ` and ${rest.length} more ${rest.length === 1 ? 'class' : 'classes'}`;
+  return `A spot opened up. You’re off the waitlist: ${first.name}, ${dayTimeFormat.format(first.startsAt)}${more}.`;
+}
+
 export default function ClassesScreen() {
   const { repo, member } = useSession();
   const theme = useTheme();
@@ -52,6 +63,10 @@ export default function ClassesScreen() {
   const [pending, setPending] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reminders = useClassReminders(mine);
+  /** The one-time "remind me before class?" card, shown after a booking. */
+  const [offerReminders, setOfferReminders] = useState(false);
+  const memberId = member?.id;
 
   useEffect(
     () => () => {
@@ -60,13 +75,38 @@ export default function ClassesScreen() {
     [],
   );
 
-  if (!member) return null;
-
-  const showNotice = (next: Notice) => {
+  const showNotice = (next: Notice, durationMs = 4000) => {
     setNotice(next);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(null), 4000);
+    noticeTimer.current = setTimeout(() => setNotice(null), durationMs);
   };
+
+  // Waitlist promotions (demo mode): shown while this screen is in front.
+  // Promotions that happen elsewhere wait in the repo until the student comes back.
+  useFocusEffect(
+    useCallback(() => {
+      if (!memberId) return;
+      let active = true;
+      const check = () => {
+        repo
+          .takePromotions(memberId)
+          .then((promotions) => {
+            if (!active || promotions.length === 0) return;
+            showNotice({ tone: 'success', message: promotionMessage(promotions) }, 7000);
+            haptic(Haptics.NotificationFeedbackType.Success);
+          })
+          .catch((error) => console.warn('[aggie-fit] reading promotions failed', error));
+      };
+      check();
+      const unsubscribe = repo.subscribe(check);
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    }, [repo, memberId]),
+  );
+
+  if (!member) return null;
 
   const act = async (session: ScheduledClass, action: 'book' | 'cancel') => {
     setPending(session.id);
@@ -77,6 +117,8 @@ export default function ClassesScreen() {
         tone: !result.ok ? 'error' : result.status === 'waitlisted' ? 'info' : 'success',
         message: result.message,
       });
+      // The permission explanation comes after the first booking, never at launch.
+      if (result.ok && action === 'book' && reminders.shouldOffer()) setOfferReminders(true);
       haptic(
         !result.ok
           ? Haptics.NotificationFeedbackType.Error
@@ -149,6 +191,19 @@ export default function ClassesScreen() {
         </Animated.View>
       )}
 
+      {offerReminders && (
+        <ReminderOffer
+          onAccept={() => {
+            setOfferReminders(false);
+            void reminders.accept();
+          }}
+          onDecline={() => {
+            setOfferReminders(false);
+            reminders.decline();
+          }}
+        />
+      )}
+
       {mine && mine.length > 0 && (
         <Section header="Your classes">
           {mine.map((c) => (
@@ -188,7 +243,65 @@ export default function ClassesScreen() {
           ))
         )}
       </Section>
+
+      {reminders.supported && <ReminderSettings reminders={reminders} />}
     </Screen>
+  );
+}
+
+function ReminderOffer({ onAccept, onDecline }: { onAccept: () => void; onDecline: () => void }) {
+  const theme = useTheme();
+  return (
+    <Animated.View
+      entering={FadeIn.duration(180)}
+      exiting={FadeOut.duration(180)}
+      accessibilityLiveRegion="polite"
+      style={[styles.offer, { backgroundColor: theme.backgroundElement }]}>
+      <View style={styles.offerHeader}>
+        <Icon name={{ ios: 'bell.badge.fill', android: 'notifications_active', web: 'notifications_active' }} size={22} color={theme.tint} />
+        <ThemedText type="headline" style={{ flex: 1 }}>
+          Get a reminder before class?
+        </ThemedText>
+      </View>
+      <ThemedText type="subheadline" themeColor="textSecondary">
+        Aggie Fit can notify you {LEAD} before each class you book, so you get there on time or can cancel early
+        enough for someone on the waitlist to take your spot. Nothing else. You can turn reminders off below at
+        any time.
+      </ThemedText>
+      <View style={styles.offerActions}>
+        <Button label="Not now" variant="plain" size="small" onPress={onDecline} />
+        <Button
+          label="Turn on reminders"
+          size="small"
+          onPress={onAccept}
+          accessibilityHint="Asks your phone for permission to show class reminders"
+        />
+      </View>
+    </Animated.View>
+  );
+}
+
+function ReminderSettings({ reminders }: { reminders: ClassReminders }) {
+  const denied = reminders.permission === 'denied';
+  const footer = denied
+    ? 'Notifications are turned off for Aggie Fit. Tap the switch to open Settings and allow them.'
+    : `A notification ${LEAD} before each class you’re booked for. Cancelling a booking removes its reminder.`;
+  return (
+    <Section header="Reminders" footer={footer}>
+      <ListRow
+        title="Class reminders"
+        subtitle={`${LEAD[0].toUpperCase()}${LEAD.slice(1)} before class`}
+        trailing={
+          <Switch
+            value={reminders.on}
+            onValueChange={(on) => void reminders.setOn(on)}
+            disabled={reminders.permission === null}
+            accessibilityLabel="Class reminders"
+            accessibilityHint={denied ? 'Opens Settings to allow notifications' : undefined}
+          />
+        }
+      />
+    </Section>
   );
 }
 
@@ -309,6 +422,9 @@ const styles = StyleSheet.create({
     borderRadius: Radius.row,
     borderCurve: 'continuous',
   },
+  offer: { gap: Spacing.two, padding: Spacing.three, borderRadius: Radius.row, borderCurve: 'continuous' },
+  offerHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  offerActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: Spacing.two },
   pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: Radius.pill },
   classRow: {
     flexDirection: 'row',

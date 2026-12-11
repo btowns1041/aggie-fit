@@ -33,7 +33,7 @@ import {
   demoQrSecret,
   seededRandom,
 } from './demo-seed';
-import type { BookingResult, GymRepo, Member, Occupancy, ScanAuth, ScheduledClass, Visit } from './types';
+import type { BookingResult, ClassPromotion, GymRepo, Member, Occupancy, ScanAuth, ScheduledClass, Visit } from './types';
 
 export const DEMO_CAPACITY = 120;
 
@@ -78,6 +78,12 @@ type Options = {
   withHistory?: boolean;
   /** Generate this week's class timetable and other students' bookings. */
   withClasses?: boolean;
+  /**
+   * Demo only: this long after the member joins a waitlist, other students
+   * "cancel" until the member gets a spot, so the promotion banner can be
+   * shown in a pitch. Off (null) by default; the app turns it on.
+   */
+  simulateWaitlistMs?: number | null;
 };
 
 const classTime = new Intl.DateTimeFormat('en-US', {
@@ -106,6 +112,8 @@ export class DemoGymRepo implements GymRepo {
   /** Last accepted QR window per member, like member_qr_secrets.last_used_window (S-05). */
   private readonly lastUsedWindow = new Map<string, number>();
   private readonly limiter = new FixedWindowLimiter();
+  private readonly promotions = new Map<string, ClassPromotion[]>();
+  private readonly simulateWaitlistMs: number | null;
 
   constructor({
     clock = Date.now,
@@ -113,8 +121,10 @@ export class DemoGymRepo implements GymRepo {
     initialCrowd = 42,
     withHistory = true,
     withClasses = true,
+    simulateWaitlistMs = null,
   }: Options = {}) {
     this.clock = clock;
+    this.simulateWaitlistMs = simulateWaitlistMs;
     this.gymOpen = gymOpen;
     this.members = buildDemoMembers();
     const today = toCampusTime(clock()).date;
@@ -326,6 +336,9 @@ export class DemoGymRepo implements GymRepo {
       this.bookings.push({ id: `mb${this.nextBookingId++}`, sessionId, memberId, status, createdAt: now });
     }
     this.emit();
+    if (status === 'waitlisted' && this.simulateWaitlistMs !== null) {
+      setTimeout(() => this.releaseSpotsFor(memberId, sessionId), this.simulateWaitlistMs);
+    }
 
     const when = classTime.format(session.startsAt);
     return decision.action === 'book'
@@ -348,10 +361,7 @@ export class DemoGymRepo implements GymRepo {
 
     const wasBooked = booking.status === 'booked';
     booking.status = 'cancelled';
-    if (wasBooked) {
-      const promoted = nextFromWaitlist(this.bookings, session);
-      if (promoted) promoted.status = 'booked';
-    }
+    if (wasBooked) this.promoteFromWaitlist(session);
     this.emit();
     return {
       ok: true,
@@ -359,6 +369,43 @@ export class DemoGymRepo implements GymRepo {
       position: null,
       message: wasBooked ? `Cancelled ${session.name}.` : `Left the waitlist for ${session.name}.`,
     };
+  }
+
+  /** Same rule as cancel_booking(): the freed spot goes to the first in line. */
+  private promoteFromWaitlist(session: ClassSession) {
+    const promoted = nextFromWaitlist(this.bookings, session);
+    if (!promoted) return;
+    promoted.status = 'booked';
+    const queue = this.promotions.get(promoted.memberId) ?? [];
+    queue.push({ sessionId: session.id, name: session.name, startsAt: session.startsAt });
+    this.promotions.set(promoted.memberId, queue);
+  }
+
+  /**
+   * Demo hook: other students cancel, one at a time, until `memberId` is off
+   * the waitlist for `sessionId` (or nobody else is left to cancel). Does
+   * nothing if the member already left the waitlist or the class started.
+   */
+  releaseSpotsFor(memberId: string, sessionId: string) {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session || session.cancelled || session.startsAt <= this.clock()) return;
+    const waiting = () =>
+      this.bookings.some((b) => b.sessionId === sessionId && b.memberId === memberId && b.status === 'waitlisted');
+    let changed = false;
+    while (waiting()) {
+      const other = this.bookings.find((b) => b.sessionId === sessionId && b.memberId !== memberId && b.status === 'booked');
+      if (!other) break;
+      other.status = 'cancelled';
+      this.promoteFromWaitlist(session);
+      changed = true;
+    }
+    if (changed) this.emit();
+  }
+
+  async takePromotions(memberId: string): Promise<ClassPromotion[]> {
+    const queue = this.promotions.get(memberId) ?? [];
+    this.promotions.delete(memberId);
+    return queue;
   }
 
   subscribe(listener: () => void) {
