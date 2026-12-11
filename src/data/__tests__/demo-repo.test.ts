@@ -97,3 +97,82 @@ describe('DemoGymRepo busy times', () => {
     expect((await repo.getOccupancy()).count).toBe(5);
   });
 });
+
+describe('DemoGymRepo classes', () => {
+  const HOUR = 60 * 60_000;
+
+  function classSetup() {
+    let now = START; // Tue 10 am campus time
+    const repo = new DemoGymRepo({ clock: () => now, gymOpen: () => true, initialCrowd: 0, withHistory: false });
+    const tiny = {
+      id: 'tiny',
+      classId: 'tiny',
+      name: 'Tiny Class',
+      category: 'strength',
+      instructor: 'Coach',
+      room: 'Studio Z',
+      startsAt: START + 3 * HOUR,
+      endsAt: START + 4 * HOUR,
+      capacity: 1,
+      cancelled: false,
+    };
+    repo.addSession(tiny);
+    return { repo, tiny, advance: (ms: number) => (now += ms) };
+  }
+
+  it('seeds a week of classes with other students already booked', async () => {
+    const { repo } = classSetup();
+    const today = await repo.getSchedule('2026-12-08', null);
+    expect(today.length).toBeGreaterThan(3);
+    expect(today.map((s) => s.name)).toContain('Zumba');
+    expect(today.every((s) => s.booked <= s.capacity)).toBe(true);
+    expect(today.some((s) => s.booked > 0)).toBe(true);
+    // Sorted by start time.
+    expect(today.map((s) => s.startsAt)).toEqual([...today.map((s) => s.startsAt)].sort((a, b) => a - b));
+  });
+
+  it('books, shows the booking, then cancels it', async () => {
+    const { repo, tiny } = classSetup();
+    const [jordan] = await repo.listDemoStudents();
+    const listener = jest.fn();
+    repo.subscribe(listener);
+
+    expect(await repo.bookClass(jordan.id, tiny.id)).toMatchObject({ ok: true, status: 'booked' });
+    expect(await repo.getMyClasses(jordan.id)).toMatchObject([{ id: 'tiny', mine: { status: 'booked' }, booked: 1 }]);
+    expect(await repo.bookClass(jordan.id, tiny.id)).toMatchObject({ ok: false });
+
+    expect(await repo.cancelBooking(jordan.id, tiny.id)).toMatchObject({ ok: true, status: 'cancelled' });
+    expect(await repo.getMyClasses(jordan.id)).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('waitlists when full and promotes the waitlist on cancel', async () => {
+    const { repo, tiny } = classSetup();
+    const [jordan, taylor] = await repo.listDemoStudents();
+    await repo.bookClass(jordan.id, tiny.id);
+    expect(await repo.bookClass(taylor.id, tiny.id)).toMatchObject({ ok: true, status: 'waitlisted', position: 1 });
+
+    await repo.cancelBooking(jordan.id, tiny.id);
+    const [view] = await repo.getMyClasses(taylor.id);
+    expect(view.mine).toEqual({ status: 'booked', position: null });
+  });
+
+  it('lets a member rebook after cancelling', async () => {
+    const { repo, tiny } = classSetup();
+    const [jordan] = await repo.listDemoStudents();
+    await repo.bookClass(jordan.id, tiny.id);
+    await repo.cancelBooking(jordan.id, tiny.id);
+    expect(await repo.bookClass(jordan.id, tiny.id)).toMatchObject({ ok: true, status: 'booked' });
+  });
+
+  it('refuses expired members, unknown classes, and cancelling after the start', async () => {
+    const { repo, tiny, advance } = classSetup();
+    const [jordan, , morgan] = await repo.listDemoStudents();
+    expect(await repo.bookClass(morgan.id, tiny.id)).toMatchObject({ ok: false, message: expect.stringContaining('isn’t active') });
+    expect(await repo.bookClass(jordan.id, 'nope')).toMatchObject({ ok: false });
+
+    await repo.bookClass(jordan.id, tiny.id);
+    advance(3 * HOUR);
+    expect(await repo.cancelBooking(jordan.id, tiny.id)).toMatchObject({ ok: false });
+  });
+});

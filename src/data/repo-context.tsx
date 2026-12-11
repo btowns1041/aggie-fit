@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 
 import { DemoGymRepo } from './demo-repo';
-import type { GymRepo, Member, Occupancy, Visit } from './types';
+import type { GymRepo, Member, Occupancy, ScheduledClass, Visit } from './types';
 
 type SessionValue = {
   repo: GymRepo;
@@ -70,4 +70,14 @@ export function useOpenVisit(memberId: string | undefined): Visit | null | undef
     [memberId],
   );
   return value === null ? undefined : value.visit;
+}
+
+/** Classes on a campus date for this member; null while loading. Refreshes when bookings change. */
+export function useSchedule(date: string, memberId: string | null): ScheduledClass[] | null {
+  return useLiveValue((repo) => repo.getSchedule(date, memberId), [date, memberId]);
+}
+
+/** The member's upcoming booked and waitlisted classes; null while loading. */
+export function useMyClasses(memberId: string | undefined): ScheduledClass[] | null {
+  return useLiveValue(async (repo) => (memberId ? repo.getMyClasses(memberId) : []), [memberId]);
 }

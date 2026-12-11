@@ -43,6 +43,15 @@ export default function StudentLayout() {
         }}
       />
       <Tabs.Screen
+        name="classes"
+        options={{
+          title: 'Classes',
+          tabBarIcon: ({ color }) => (
+            <Icon name={{ ios: 'calendar', android: 'event', web: 'event' }} color={color} size={24} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="card"
         options={{
           title: 'Check-In',

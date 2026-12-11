@@ -6,6 +6,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
+import type { Booking, ClassSession } from '@/lib/booking';
 import { REGULAR_HOURS, addDays, campusLocalToMs, weekdayOf } from '@/lib/hours';
 
 import type { Member, Visit } from './types';
@@ -103,4 +104,98 @@ export function buildDemoHistory(members: Member[], today: string, seed = 2027):
     }
   }
   return visits;
+}
+
+// ── Classes (Phase 4) ─────────────────────────────────────────────────────
+
+type ClassTemplate = {
+  classId: string;
+  name: string;
+  category: 'cardio' | 'strength' | 'mind-body' | 'dance';
+  instructor: string;
+  room: string;
+  capacity: number;
+  minutes: number;
+  /** 0–1: how full this class tends to get. Shapes the seeded bookings. */
+  popularity: number;
+  /** Weekdays (0 = Sunday) and campus-local start minute. */
+  slots: { weekdays: number[]; start: number }[];
+};
+
+const at = (hour: number, minute = 0) => hour * 60 + minute;
+const MON_WED_FRI = [1, 3, 5];
+const TUE_THU = [2, 4];
+const WEEKDAYS = [1, 2, 3, 4, 5];
+
+/**
+ * A plausible weekly timetable inside the regular semester hours. Made up for
+ * the demo; the real one comes from Campus Rec staff in Phase 6.
+ */
+export const DEMO_CLASSES: ClassTemplate[] = [
+  { classId: 'sunrise-hiit', name: 'Sunrise HIIT', category: 'cardio', instructor: 'Coach Simmons', room: 'Main Gym', capacity: 20, minutes: 45, popularity: 0.7, slots: [{ weekdays: MON_WED_FRI, start: at(6, 30) }] },
+  { classId: 'power-yoga', name: 'Power Yoga', category: 'mind-body', instructor: 'Coach Ayers', room: 'Studio A', capacity: 18, minutes: 60, popularity: 0.75, slots: [{ weekdays: TUE_THU, start: at(7) }] },
+  { classId: 'lunch-spin', name: 'Lunch Spin', category: 'cardio', instructor: 'Coach Daniels', room: 'Cycle Studio', capacity: 16, minutes: 40, popularity: 0.95, slots: [{ weekdays: WEEKDAYS, start: at(12, 10) }] },
+  { classId: 'strength-101', name: 'Strength 101', category: 'strength', instructor: 'Coach Grant', room: 'Weight Room', capacity: 12, minutes: 45, popularity: 0.85, slots: [{ weekdays: MON_WED_FRI, start: at(16) }] },
+  { classId: 'pilates-core', name: 'Pilates Core', category: 'mind-body', instructor: 'Coach Ayers', room: 'Studio A', capacity: 15, minutes: 45, popularity: 0.6, slots: [{ weekdays: TUE_THU, start: at(16, 30) }] },
+  { classId: 'aggie-bootcamp', name: 'Aggie Bootcamp', category: 'strength', instructor: 'Coach Simmons', room: 'Main Gym', capacity: 24, minutes: 50, popularity: 0.9, slots: [{ weekdays: [1, 3], start: at(17, 30) }] },
+  { classId: 'zumba', name: 'Zumba', category: 'dance', instructor: 'Coach Rivera', room: 'Studio B', capacity: 30, minutes: 55, popularity: 1, slots: [{ weekdays: TUE_THU, start: at(18) }] },
+  { classId: 'evening-spin', name: 'Evening Spin', category: 'cardio', instructor: 'Coach Daniels', room: 'Cycle Studio', capacity: 16, minutes: 45, popularity: 0.8, slots: [{ weekdays: [1, 2, 3, 4], start: at(19, 30) }] },
+  { classId: 'weekend-flow', name: 'Weekend Yoga Flow', category: 'mind-body', instructor: 'Coach Ayers', room: 'Studio A', capacity: 20, minutes: 60, popularity: 0.55, slots: [{ weekdays: [6], start: at(10) }] },
+  { classId: 'saturday-hiit', name: 'Saturday HIIT', category: 'cardio', instructor: 'Coach Grant', room: 'Main Gym', capacity: 20, minutes: 45, popularity: 0.5, slots: [{ weekdays: [6], start: at(11, 30) }] },
+  { classId: 'stretch-recover', name: 'Stretch & Recover', category: 'mind-body', instructor: 'Coach Rivera', room: 'Studio A', capacity: 20, minutes: 45, popularity: 0.45, slots: [{ weekdays: [0], start: at(16) }] },
+];
+
+/** Today plus the next six days: everything that can be booked right now. */
+export const DEMO_SCHEDULE_DAYS = 7;
+
+export function buildDemoSchedule(today: string, days = DEMO_SCHEDULE_DAYS): ClassSession[] {
+  const sessions: ClassSession[] = [];
+  for (let offset = 0; offset < days; offset++) {
+    const date = addDays(today, offset);
+    const weekday = weekdayOf(date);
+    for (const c of DEMO_CLASSES) {
+      for (const slot of c.slots) {
+        if (!slot.weekdays.includes(weekday)) continue;
+        const startsAt = campusLocalToMs(date, slot.start);
+        sessions.push({
+          id: `${c.classId}-${date}-${slot.start}`,
+          classId: c.classId,
+          name: c.name,
+          category: c.category,
+          instructor: c.instructor,
+          room: c.room,
+          startsAt,
+          endsAt: startsAt + c.minutes * 60_000,
+          capacity: c.capacity,
+          cancelled: false,
+        });
+      }
+    }
+  }
+  return sessions.sort((a, b) => a.startsAt - b.startsAt);
+}
+
+/** Other students' bookings, so some classes are nearly full and a few have waitlists. */
+export function buildDemoBookings(members: Member[], sessions: ClassSession[], now: number, seed = 412): Booking[] {
+  const rand = seededRandom(seed);
+  const popularity = new Map(DEMO_CLASSES.map((c) => [c.classId, c.popularity]));
+  // Never the three personas: they start with no bookings.
+  const pool = members.slice(3).filter((m) => m.status === 'active');
+  const bookings: Booking[] = [];
+  for (const s of sessions) {
+    const fill = (popularity.get(s.classId) ?? 0.6) * (0.55 + rand() * 0.6);
+    const booked = Math.min(s.capacity, Math.round(s.capacity * fill));
+    const waiting = booked >= s.capacity ? Math.floor(rand() * 4) : 0;
+    const offset = Math.floor(rand() * pool.length);
+    for (let i = 0; i < booked + waiting; i++) {
+      bookings.push({
+        id: `cb${bookings.length + 1}`,
+        sessionId: s.id,
+        memberId: pool[(offset + i) % pool.length].id,
+        status: i < booked ? 'booked' : 'waitlisted',
+        createdAt: now - (booked + waiting - i) * 37 * 60_000,
+      });
+    }
+  }
+  return bookings;
 }

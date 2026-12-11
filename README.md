@@ -18,11 +18,12 @@ npx expo start            # press w for web, i for iOS simulator, a for Android
 ## Demo script (2 minutes)
 
 1. **Welcome:** pick **Jordan Smith**. The home screen shows today's real Campus Rec hours, the live crowd meter, and **Usual busy times**: average crowd by hour from 4 weeks of (simulated) check-ins, with today's live count compared to normal. Tap a bar, switch days, or show it as a list.
-2. **My Card:** the QR code changes every 30 s. A screenshot stops working, so members can't share it.
-3. **Kiosk:** hold Jordan's code up to the camera, or tap **Jordan's phone**. The kiosk shows green "Welcome, Jordan!" and the count goes up by one.
-4. Tap **Taylor's card**: the physical-card path.
-5. Tap **Morgan (expired)**: red, "Membership expired".
-6. Scan Jordan again after a minute: checked out.
+2. **Classes:** pick a day and tap **Book**. The class shows up under *Your classes* and as *Up next* on Today. Tap **Waitlist** on a full class (Lunch Spin is usually full) to get a place in line; cancelling a booked spot moves the next person in. The demo timetable is made up and follows the regular semester hours, even during finals and breaks.
+3. **My Card:** the QR code changes every 30 s. A screenshot stops working, so members can't share it.
+4. **Kiosk:** hold Jordan's code up to the camera, or tap **Jordan's phone**. The kiosk shows green "Welcome, Jordan!" and the count goes up by one.
+5. Tap **Taylor's card**: the physical-card path.
+6. Tap **Morgan (expired)**: red, "Membership expired".
+7. Scan Jordan again after a minute: checked out.
 
 In demo mode, the phone and the kiosk each keep their own in-memory data. Codes from one device still verify on another, because demo secrets are derived the same way everywhere. Shared live counts need the Supabase backend.
 
@@ -58,10 +59,10 @@ Follows Apple's fluid-interface and typography guidance (the `apple-design` skil
 ```
 src/app/            screens (Expo Router)
   index.tsx           welcome / demo sign-in
-  (student)/          Home (status, crowd meter, busy times) and My Card (rotating QR)
+  (student)/          Today (status, up next, crowd, busy times), Classes (book/waitlist), My Card (rotating QR)
   kiosk.tsx           front-desk scanner
 src/data/           GymRepo interface, in-memory demo backend, React context
-src/lib/            check-in rules (shared with the Edge Function), hours, busy-times math
+src/lib/            check-in and booking rules (shared with the backend), hours, busy-times math
 supabase/
   migrations/         Postgres schema + row-level security
   functions/check-in/ Edge Function the kiosk calls in production
@@ -70,7 +71,7 @@ supabase/
 ## Checks
 
 ```bash
-npm test             # 62 unit tests
+npm test             # 79 unit tests
 npm run typecheck
 npm run lint
 ```
@@ -86,7 +87,7 @@ npx supabase db reset                  # applies supabase/migrations
 npx supabase functions serve check-in
 ```
 
-The second migration adds `busy_times(weekday)` (averages only; no individual check-ins leave the database) and a `pg_cron` job that runs the auto check-out every 5 minutes.
+The second migration adds `busy_times(weekday)` (averages only; no individual check-ins leave the database) and a `pg_cron` job that runs the auto check-out every 5 minutes. The third adds `book_class`, `cancel_booking` and `class_session_counts`: students can't write bookings directly, and these functions lock the class row so two people can't take the last spot.
 
 Still to build: the `SupabaseGymRepo`, real sign-in (NCAT email or Microsoft SSO), and a seed script.
 
@@ -106,7 +107,7 @@ Still to build: the `SupabaseGymRepo`, real sign-in (NCAT email or Microsoft SSO
 | 1. Schema, row-level security | ✅ written, not deployed |
 | 2. Scan-in (QR, card, manual, kiosk) | ✅ demo mode; Supabase repo pending |
 | 3. Crowd meter + busy-hours chart | ✅ demo mode; SQL written, not run |
-| 4. Classes & booking | ⏳ |
+| 4. Classes & booking | ✅ demo mode; SQL written, not run |
 | 5. Workout tracker | ⏳ |
 | 6. Staff dashboard (web) | ⏳ |
 | 7. Pitch polish, EAS builds | ⏳ |

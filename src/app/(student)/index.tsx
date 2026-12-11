@@ -8,7 +8,7 @@ import { PressableScale } from '@/components/motion';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Icon, IconTile, ListRow, Screen, Section, SectionBody } from '@/components/ui';
 import { Brand, Radius, Spacing } from '@/constants/theme';
-import { useOccupancy, useOpenVisit, useSession } from '@/data/repo-context';
+import { useMyClasses, useOccupancy, useOpenVisit, useSession } from '@/data/repo-context';
 import { useTheme } from '@/hooks/use-theme';
 import { campusDateLabel, gymStatusText } from '@/lib/hours';
 
@@ -21,6 +21,13 @@ function useNow(intervalMs = 30_000) {
   return now;
 }
 
+const upNextFormat = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  weekday: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
 function duration(ms: number) {
   const minutes = Math.max(0, Math.round(ms / 60_000));
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
@@ -31,6 +38,8 @@ export default function TodayScreen() {
   const theme = useTheme();
   const occupancy = useOccupancy();
   const visit = useOpenVisit(member?.id);
+  const myClasses = useMyClasses(member?.id);
+  const nextClass = myClasses?.[0];
   const now = useNow();
   const status = gymStatusText(now);
 
@@ -95,6 +104,20 @@ export default function TodayScreen() {
           leading={<View style={[styles.dot, { backgroundColor: status.open ? '#34C759' : '#FF3B30' }]} />}
         />
       </Section>
+
+      {nextClass && (
+        <Section header="Up next">
+          <ListRow
+            title={nextClass.name}
+            subtitle={`${upNextFormat.format(nextClass.startsAt)} · ${nextClass.room}${
+              nextClass.mine?.status === 'waitlisted' ? ` · Waitlist #${nextClass.mine.position}` : ''
+            }`}
+            leading={<IconTile name={{ ios: 'calendar', android: 'event', web: 'event' }} background={Brand.gold} />}
+            onPress={() => router.push('/(student)/classes')}
+            chevron
+          />
+        </Section>
+      )}
 
       <CrowdMeter occupancy={occupancy} />
 

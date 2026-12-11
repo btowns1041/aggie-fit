@@ -1,10 +1,27 @@
+import {
+  BOOKING_DENY_MESSAGES,
+  bookedCount,
+  decideBooking,
+  nextFromWaitlist,
+  waitlistCount,
+  waitlistPosition,
+  type Booking,
+  type ClassSession,
+} from '@/lib/booking';
 import { busyTimes, type BusyHour } from '@/lib/busy-times';
 import { isGymOpen, toCampusTime } from '@/lib/hours';
 import { countOccupancy } from '@/lib/occupancy';
 import { describeOutcome, resolveScan, type ScanInput, type ScanLookup, type ScanOutcome } from '@/lib/process-scan';
 
-import { buildDemoHistory, buildDemoMembers, demoQrSecret, seededRandom } from './demo-seed';
-import type { GymRepo, Member, Occupancy, Visit } from './types';
+import {
+  buildDemoBookings,
+  buildDemoHistory,
+  buildDemoMembers,
+  buildDemoSchedule,
+  demoQrSecret,
+  seededRandom,
+} from './demo-seed';
+import type { BookingResult, GymRepo, Member, Occupancy, ScheduledClass, Visit } from './types';
 
 export const DEMO_CAPACITY = 120;
 
@@ -16,7 +33,16 @@ type Options = {
   initialCrowd?: number;
   /** Generate four weeks of past visits for the busy-times chart. */
   withHistory?: boolean;
+  /** Generate this week's class timetable and other students' bookings. */
+  withClasses?: boolean;
 };
+
+const classTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  weekday: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+});
 
 /** In-memory backend for the pitch demo. State resets when the app reloads. */
 export class DemoGymRepo implements GymRepo {
@@ -28,13 +54,27 @@ export class DemoGymRepo implements GymRepo {
   private readonly gymOpen: (nowMs: number) => boolean;
   private nextVisitId = 1;
   private readonly busyCache = new Map<number, BusyHour[]>();
+  private readonly sessions: ClassSession[] = [];
+  private readonly bookings: Booking[] = [];
+  private nextBookingId = 1;
 
-  constructor({ clock = Date.now, gymOpen = isGymOpen, initialCrowd = 42, withHistory = true }: Options = {}) {
+  constructor({
+    clock = Date.now,
+    gymOpen = isGymOpen,
+    initialCrowd = 42,
+    withHistory = true,
+    withClasses = true,
+  }: Options = {}) {
     this.clock = clock;
     this.gymOpen = gymOpen;
     this.members = buildDemoMembers();
-    if (withHistory) this.visits.push(...buildDemoHistory(this.members, toCampusTime(clock()).date));
+    const today = toCampusTime(clock()).date;
+    if (withHistory) this.visits.push(...buildDemoHistory(this.members, today));
     this.seedCrowd(initialCrowd);
+    if (withClasses) {
+      this.sessions.push(...buildDemoSchedule(today));
+      this.bookings.push(...buildDemoBookings(this.members, this.sessions, clock()));
+    }
   }
 
   private seedCrowd(count: number) {
@@ -111,6 +151,111 @@ export class DemoGymRepo implements GymRepo {
     if (decision.action === 'check_in' || decision.action === 'check_out') this.emit();
 
     return describeOutcome(resolved, countOccupancy(this.visits, now));
+  }
+
+  // ── Classes ────────────────────────────────────────────────────────────
+
+  /** Test/demo hook: add a session directly. */
+  addSession(session: ClassSession) {
+    this.sessions.push(session);
+    this.sessions.sort((a, b) => a.startsAt - b.startsAt);
+  }
+
+  private view(session: ClassSession, memberId: string | null): ScheduledClass {
+    const own = memberId
+      ? this.bookings.find(
+          (b) => b.sessionId === session.id && b.memberId === memberId && (b.status === 'booked' || b.status === 'waitlisted'),
+        )
+      : undefined;
+    return {
+      ...session,
+      booked: bookedCount(this.bookings, session.id),
+      waiting: waitlistCount(this.bookings, session.id),
+      mine: own
+        ? {
+            status: own.status as 'booked' | 'waitlisted',
+            position: own.status === 'waitlisted' ? waitlistPosition(this.bookings, session.id, own.memberId) : null,
+          }
+        : null,
+    };
+  }
+
+  async getSchedule(date: string, memberId: string | null): Promise<ScheduledClass[]> {
+    return this.sessions
+      .filter((s) => toCampusTime(s.startsAt).date === date)
+      .map((s) => this.view(s, memberId));
+  }
+
+  async getMyClasses(memberId: string): Promise<ScheduledClass[]> {
+    const now = this.clock();
+    const mine = new Set(
+      this.bookings
+        .filter((b) => b.memberId === memberId && (b.status === 'booked' || b.status === 'waitlisted'))
+        .map((b) => b.sessionId),
+    );
+    return this.sessions
+      .filter((s) => mine.has(s.id) && !s.cancelled && s.endsAt > now)
+      .map((s) => this.view(s, memberId));
+  }
+
+  async bookClass(memberId: string, sessionId: string): Promise<BookingResult> {
+    const member = this.members.find((m) => m.id === memberId);
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!member || !session) return { ok: false, message: 'That class isn’t on the schedule.' };
+
+    const now = this.clock();
+    const decision = decideBooking({
+      session,
+      member,
+      bookings: this.bookings,
+      sessionsById: (id) => this.sessions.find((s) => s.id === id),
+      now,
+    });
+    if (decision.action === 'deny') return { ok: false, message: BOOKING_DENY_MESSAGES[decision.reason] };
+
+    const status = decision.action === 'book' ? 'booked' : 'waitlisted';
+    // One row per member and class (like the database's unique constraint): rebooking reuses it.
+    const existing = this.bookings.find((b) => b.sessionId === sessionId && b.memberId === memberId);
+    if (existing) {
+      existing.status = status;
+      existing.createdAt = now;
+    } else {
+      this.bookings.push({ id: `mb${this.nextBookingId++}`, sessionId, memberId, status, createdAt: now });
+    }
+    this.emit();
+
+    const when = classTime.format(session.startsAt);
+    return decision.action === 'book'
+      ? { ok: true, status, position: null, message: `You’re in: ${session.name}, ${when}.` }
+      : {
+          ok: true,
+          status,
+          position: decision.position,
+          message: `Class is full. You’re #${decision.position} on the waitlist.`,
+        };
+  }
+
+  async cancelBooking(memberId: string, sessionId: string): Promise<BookingResult> {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    const booking = this.bookings.find(
+      (b) => b.sessionId === sessionId && b.memberId === memberId && (b.status === 'booked' || b.status === 'waitlisted'),
+    );
+    if (!session || !booking) return { ok: false, message: 'You’re not signed up for this class.' };
+    if (session.startsAt <= this.clock()) return { ok: false, message: BOOKING_DENY_MESSAGES.already_started };
+
+    const wasBooked = booking.status === 'booked';
+    booking.status = 'cancelled';
+    if (wasBooked) {
+      const promoted = nextFromWaitlist(this.bookings, session);
+      if (promoted) promoted.status = 'booked';
+    }
+    this.emit();
+    return {
+      ok: true,
+      status: 'cancelled',
+      position: null,
+      message: wasBooked ? `Cancelled ${session.name}.` : `Left the waitlist for ${session.name}.`,
+    };
   }
 
   subscribe(listener: () => void) {

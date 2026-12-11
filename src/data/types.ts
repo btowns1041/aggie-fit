@@ -1,3 +1,4 @@
+import type { ClassSession } from '@/lib/booking';
 import type { BusyHour } from '@/lib/busy-times';
 import type { MemberStatus } from '@/lib/checkin';
 import type { CheckInMethod, ScanInput, ScanOutcome } from '@/lib/process-scan';
@@ -25,6 +26,18 @@ export type Visit = {
 
 export type Occupancy = { count: number; capacity: number };
 
+/** A class session as the schedule shows it to one member. */
+export type ScheduledClass = ClassSession & {
+  booked: number;
+  waiting: number;
+  /** This member's active booking, if any. position is their waitlist place. */
+  mine: { status: 'booked' | 'waitlisted'; position: number | null } | null;
+};
+
+export type BookingResult =
+  | { ok: true; status: 'booked' | 'waitlisted' | 'cancelled'; position: number | null; message: string }
+  | { ok: false; message: string };
+
 /**
  * Everything the screens need. DemoGymRepo implements it in memory for the
  * pitch; a Supabase implementation follows once a project is connected.
@@ -39,6 +52,12 @@ export interface GymRepo {
   /** Average people inside per open hour of a weekday (0 = Sunday), from recent weeks. */
   getBusyTimes(weekday: number): Promise<BusyHour[]>;
   processScan(input: ScanInput): Promise<ScanOutcome>;
-  /** Called whenever check-ins change. Returns an unsubscribe function. */
+  /** Classes on a campus date (YYYY-MM-DD), with this member's booking state. */
+  getSchedule(date: string, memberId: string | null): Promise<ScheduledClass[]>;
+  /** The member's booked and waitlisted classes that haven't ended, soonest first. */
+  getMyClasses(memberId: string): Promise<ScheduledClass[]>;
+  bookClass(memberId: string, sessionId: string): Promise<BookingResult>;
+  cancelBooking(memberId: string, sessionId: string): Promise<BookingResult>;
+  /** Called whenever check-ins or bookings change. Returns an unsubscribe function. */
   subscribe(listener: () => void): () => void;
 }
