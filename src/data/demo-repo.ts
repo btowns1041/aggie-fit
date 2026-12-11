@@ -11,7 +11,18 @@ import {
 import { busyTimes, type BusyHour } from '@/lib/busy-times';
 import { isGymOpen, toCampusTime } from '@/lib/hours';
 import { countOccupancy } from '@/lib/occupancy';
-import { describeOutcome, resolveScan, type ScanInput, type ScanLookup, type ScanOutcome } from '@/lib/process-scan';
+import {
+  describeOutcome,
+  MANUAL_RATE_LIMIT,
+  rateLimitedOutcome,
+  resolveScan,
+  SCAN_RATE_LIMIT,
+  staffOnlyOutcome,
+  type ScanInput,
+  type ScanLookup,
+  type ScanMember,
+  type ScanOutcome,
+} from '@/lib/process-scan';
 
 import {
   buildDemoBookings,
@@ -21,9 +32,40 @@ import {
   demoQrSecret,
   seededRandom,
 } from './demo-seed';
-import type { BookingResult, GymRepo, Member, Occupancy, ScheduledClass, Visit } from './types';
+import type { BookingResult, GymRepo, Member, Occupancy, ScanAuth, ScheduledClass, Visit } from './types';
 
 export const DEMO_CAPACITY = 120;
+
+/**
+ * DEMO ONLY — NOT A SECRET. Unlocks Banner ID entry on the demo kiosk.
+ * EXPO_PUBLIC_ variables are inlined into the app bundle, so anyone can read
+ * this value. In Supabase mode it is never used: manual entry is allowed only
+ * when the kiosk is signed in with a staff account, and the Edge Function
+ * checks that role on every request.
+ */
+export const DEMO_STAFF_PIN: string = process.env.EXPO_PUBLIC_DEMO_STAFF_PIN || '2468';
+
+/** The demo has one kiosk, so every scan counts against this scanner key. */
+const DEMO_SCANNER = 'demo-kiosk';
+
+/**
+ * In-memory twin of public.rate_limit_hit(): a fixed window per key. `hit`
+ * counts the attempt and says whether it is still under the limit.
+ */
+export class FixedWindowLimiter {
+  private readonly windows = new Map<string, { start: number; hits: number }>();
+
+  hit(key: string, limit: number, windowMs: number, nowMs: number): { ok: boolean; retryAfterSeconds: number } {
+    let entry = this.windows.get(key);
+    if (!entry || nowMs - entry.start >= windowMs) {
+      entry = { start: nowMs, hits: 0 };
+      this.windows.set(key, entry);
+    }
+    entry.hits += 1;
+    const retryAfterSeconds = Math.max(1, Math.ceil((entry.start + windowMs - nowMs) / 1000));
+    return { ok: entry.hits <= limit, retryAfterSeconds };
+  }
+}
 
 type Options = {
   clock?: () => number;
@@ -57,6 +99,12 @@ export class DemoGymRepo implements GymRepo {
   private readonly sessions: ClassSession[] = [];
   private readonly bookings: Booking[] = [];
   private nextBookingId = 1;
+  /** Rotated QR secrets (S-11). Members not in here use their seeded secret. */
+  private readonly qrSecrets = new Map<string, string>();
+  private qrRotations = 0;
+  /** Last accepted QR window per member, like member_qr_secrets.last_used_window (S-05). */
+  private readonly lastUsedWindow = new Map<string, number>();
+  private readonly limiter = new FixedWindowLimiter();
 
   constructor({
     clock = Date.now,
@@ -96,11 +144,26 @@ export class DemoGymRepo implements GymRepo {
     return this.visits.find((v) => v.memberId === memberId && v.checkedOutAt === null);
   }
 
+  private secretFor(memberId: string): string {
+    return this.qrSecrets.get(memberId) ?? demoQrSecret(memberId);
+  }
+
+  /** The demo has no photos on file, so the kiosk falls back to an initials avatar. */
+  private static toScanMember(m: Member | undefined): ScanMember | null {
+    return m ? { id: m.id, firstName: m.firstName, status: m.status, photoUrl: null } : null;
+  }
+
   private readonly lookup: ScanLookup = {
-    findMemberById: async (id) => this.members.find((m) => m.id === id) ?? null,
-    findMemberByCard: async (value) => this.members.find((m) => m.cardBarcode === value) ?? null,
-    findMemberByBannerId: async (bannerId) => this.members.find((m) => m.bannerId === bannerId) ?? null,
-    getQrSecret: async (memberId) => demoQrSecret(memberId),
+    findMemberById: async (id) => DemoGymRepo.toScanMember(this.members.find((m) => m.id === id)),
+    findMemberByCard: async (value) => DemoGymRepo.toScanMember(this.members.find((m) => m.cardBarcode === value)),
+    findMemberByBannerId: async (bannerId) => DemoGymRepo.toScanMember(this.members.find((m) => m.bannerId === bannerId)),
+    getQrSecret: async (memberId) => this.secretFor(memberId),
+    consumeQrWindow: async (memberId, window) => {
+      const last = this.lastUsedWindow.get(memberId);
+      if (last !== undefined && window <= last) return false;
+      this.lastUsedWindow.set(memberId, window);
+      return true;
+    },
     getOpenVisitStart: async (memberId) => this.openVisitFor(memberId)?.checkedInAt ?? null,
   };
 
@@ -113,7 +176,22 @@ export class DemoGymRepo implements GymRepo {
   }
 
   async getQrSecret(memberId: string) {
-    return demoQrSecret(memberId);
+    return this.secretFor(memberId);
+  }
+
+  /**
+   * Demo rotation lives in this device's memory only: a phone and a separate
+   * kiosk tablet in demo mode no longer agree after a reset until both reload.
+   */
+  async rotateQrSecret(memberId: string) {
+    if (!this.members.some((m) => m.id === memberId)) throw new Error('Unknown member');
+    this.qrRotations += 1;
+    this.qrSecrets.set(memberId, demoQrSecret(`${memberId}:rotation:${this.qrRotations}:${this.clock()}`));
+  }
+
+  async unlockManualEntry(pin: string) {
+    const attempt = this.limiter.hit(`unlock:${DEMO_SCANNER}`, MANUAL_RATE_LIMIT.limit, MANUAL_RATE_LIMIT.windowSeconds * 1000, this.clock());
+    return attempt.ok && pin === DEMO_STAFF_PIN;
   }
 
   async getOpenVisit(memberId: string) {
@@ -136,8 +214,20 @@ export class DemoGymRepo implements GymRepo {
     return result;
   }
 
-  async processScan(input: ScanInput): Promise<ScanOutcome> {
+  async processScan(input: ScanInput, auth: ScanAuth = {}): Promise<ScanOutcome> {
     const now = this.clock();
+    const occupancy = () => countOccupancy(this.visits, now);
+
+    // Same order as the Edge Function: every scan counts, then staff-only
+    // manual entry (S-03), then the manual-entry limit (S-04).
+    const scans = this.limiter.hit(`scan:${DEMO_SCANNER}`, SCAN_RATE_LIMIT.limit, SCAN_RATE_LIMIT.windowSeconds * 1000, now);
+    if (!scans.ok) return rateLimitedOutcome(scans.retryAfterSeconds, occupancy());
+    if (input.type === 'manual') {
+      if (auth.staffPin !== DEMO_STAFF_PIN) return staffOnlyOutcome(occupancy());
+      const manual = this.limiter.hit(`manual:${DEMO_SCANNER}`, MANUAL_RATE_LIMIT.limit, MANUAL_RATE_LIMIT.windowSeconds * 1000, now);
+      if (!manual.ok) return rateLimitedOutcome(manual.retryAfterSeconds, occupancy());
+    }
+
     const resolved = await resolveScan(input, this.lookup, now, this.gymOpen(now));
     const { decision, member, method } = resolved;
 
@@ -150,7 +240,7 @@ export class DemoGymRepo implements GymRepo {
     }
     if (decision.action === 'check_in' || decision.action === 'check_out') this.emit();
 
-    return describeOutcome(resolved, countOccupancy(this.visits, now));
+    return describeOutcome(resolved, occupancy());
   }
 
   // ── Classes ────────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withTiming 
 import QRCode from 'react-native-qrcode-svg';
 
 import { ThemedText } from '@/components/themed-text';
-import { Icon, Screen } from '@/components/ui';
+import { Button, Icon, Screen } from '@/components/ui';
 import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useOpenVisit, useSession } from '@/data/repo-context';
 import { createQrToken, QR_WINDOW_SECONDS, secondsUntilRotation, windowFor } from '@/lib/qr-token';
@@ -19,6 +19,9 @@ export default function CheckInScreen() {
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const remaining = useSharedValue(1);
+  // S-11: reset the QR secret, e.g. after someone saw or photographed the code.
+  const [resetStep, setResetStep] = useState<'idle' | 'confirm' | 'working'>('idle');
+  const [resetNote, setResetNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (!member) return;
@@ -27,6 +30,20 @@ export default function CheckInScreen() {
       .then(setSecret)
       .catch(() => setError('Couldn’t load your code. Check your connection and try again.'));
   }, [repo, member]);
+
+  const resetCode = async () => {
+    if (!member) return;
+    setResetStep('working');
+    try {
+      await repo.rotateQrSecret(member.id);
+      setSecret(await repo.getQrSecret(member.id));
+      setError(null);
+      setResetNote('Done. Your old codes no longer work.');
+    } catch {
+      setResetNote('Couldn’t reset your code. Try again in a moment.');
+    }
+    setResetStep('idle');
+  };
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -106,8 +123,44 @@ export default function CheckInScreen() {
       <ThemedText type="footnote" themeColor="textSecondary" style={styles.footer}>
         {visit
           ? 'Scan again at the front desk to check out.'
-          : 'Hold your phone up to the scanner at the front desk. The code changes every 30 seconds, so screenshots won’t work. Your physical Aggie OneCard works too.'}
+          : 'Hold your phone up to the scanner at the front desk. The code changes every 30 seconds and works once, so screenshots won’t work. Your physical Aggie OneCard works too.'}
       </ThemedText>
+
+      <View style={styles.reset}>
+        {resetStep === 'idle' ? (
+          <Button
+            label="Reset check-in code"
+            variant="plain"
+            size="small"
+            onPress={() => {
+              setResetNote(null);
+              setResetStep('confirm');
+            }}
+          />
+        ) : (
+          <View style={styles.confirm} accessibilityLiveRegion="polite">
+            <ThemedText type="subheadline" style={{ textAlign: 'center' }}>
+              Reset your check-in code?
+            </ThemedText>
+            <ThemedText type="footnote" themeColor="textSecondary" style={{ textAlign: 'center' }}>
+              Do this if someone else saw or copied your code. Every code shown before now will stop working.
+            </ThemedText>
+            <View style={styles.confirmButtons}>
+              <View style={{ flex: 1 }}>
+                <Button label="Cancel" variant="tinted" size="small" disabled={resetStep === 'working'} onPress={() => setResetStep('idle')} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button label={resetStep === 'working' ? 'Resetting…' : 'Reset'} size="small" disabled={resetStep === 'working'} onPress={resetCode} />
+              </View>
+            </View>
+          </View>
+        )}
+        {resetNote && (
+          <ThemedText type="footnote" themeColor="textSecondary" style={{ textAlign: 'center' }} accessibilityLiveRegion="polite">
+            {resetNote}
+          </ThemedText>
+        )}
+      </View>
     </Screen>
   );
 }
@@ -151,4 +204,7 @@ const styles = StyleSheet.create({
   track: { alignSelf: 'stretch', height: 4, borderRadius: Radius.pill, backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
   trackFill: { height: '100%', borderRadius: Radius.pill, backgroundColor: Brand.gold },
   footer: { textAlign: 'center', paddingHorizontal: Spacing.four },
+  reset: { alignItems: 'center', gap: Spacing.two },
+  confirm: { alignSelf: 'stretch', gap: Spacing.two, paddingHorizontal: Spacing.three },
+  confirmButtons: { flexDirection: 'row', gap: Spacing.two },
 });

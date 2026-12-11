@@ -1,5 +1,6 @@
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import type { SymbolViewProps } from 'expo-symbols';
@@ -12,15 +13,20 @@ import { Material, materializeIn, materializeOut, PressableScale } from '@/compo
 import { ThemedText } from '@/components/themed-text';
 import { Button, Icon } from '@/components/ui';
 import { Brand, Radius, Spacing } from '@/constants/theme';
+import { DEMO_STAFF_PIN } from '@/data/demo-repo';
 import { useOccupancy, useSession } from '@/data/repo-context';
-import type { Member } from '@/data/types';
+import type { Member, ScanAuth } from '@/data/types';
 import { crowdLevel } from '@/lib/occupancy';
 import type { ScanInput, ScanOutcome } from '@/lib/process-scan';
 import { createQrToken } from '@/lib/qr-token';
 import { SCANNABLE_TYPES } from '@/lib/scan';
 
 const RESULT_MS = 2500;
+/** Longer when a face is on screen, so staff have time to compare it. */
+const RESULT_WITH_PHOTO_MS = 4000;
 const SAME_CODE_COOLDOWN_MS = 4000;
+/** Banner ID entry re-locks itself this long after a staff member unlocks it. */
+const STAFF_UNLOCK_MS = 2 * 60_000;
 
 const RESULT_STYLE: Record<ScanOutcome['status'], { color: string; icon: SymbolViewProps['name'] }> = {
   checked_in: { color: Brand.success, icon: { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' } },
@@ -45,6 +51,11 @@ export default function KioskScreen() {
   const [result, setResult] = useState<ScanOutcome | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [bannerId, setBannerId] = useState('');
+  // S-03: Banner ID entry is staff-only. The PIN is held only while unlocked.
+  const [staffPin, setStaffPin] = useState<string | null>(null);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busy = useRef(false);
   const lastScan = useRef<{ data: string; at: number } | null>(null);
   const resultTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -52,29 +63,67 @@ export default function KioskScreen() {
   useEffect(
     () => () => {
       if (resultTimer.current) clearTimeout(resultTimer.current);
+      if (lockTimer.current) clearTimeout(lockTimer.current);
     },
     [],
   );
 
+  const lockManual = useCallback(() => {
+    if (lockTimer.current) clearTimeout(lockTimer.current);
+    setStaffPin(null);
+    setPinDraft('');
+    setPinError(null);
+    setBannerId('');
+    setManualOpen(false);
+  }, []);
+
+  const unlockManual = async () => {
+    const pin = pinDraft;
+    setPinDraft('');
+    let ok = false;
+    try {
+      ok = await repo.unlockManualEntry(pin);
+    } catch (error) {
+      console.warn('[aggie-fit] unlock failed', error);
+    }
+    if (!ok) {
+      setPinError('Not unlocked. Check the PIN, or wait a minute after several tries.');
+      return;
+    }
+    setPinError(null);
+    setStaffPin(pin);
+    if (lockTimer.current) clearTimeout(lockTimer.current);
+    lockTimer.current = setTimeout(lockManual, STAFF_UNLOCK_MS);
+  };
+
   const submit = useCallback(
-    async (input: ScanInput) => {
+    async (input: ScanInput, auth?: ScanAuth) => {
       if (busy.current) return;
       busy.current = true;
       let outcome: ScanOutcome;
       try {
-        outcome = await repo.processScan(input);
+        outcome = await repo.processScan(input, auth);
       } catch (error) {
         console.warn('[aggie-fit] scan failed', error);
-        outcome = { status: 'denied', title: 'Something went wrong', message: 'Please try again or see staff.', occupancy: 0 };
+        outcome = {
+          status: 'denied',
+          title: 'Something went wrong',
+          message: 'Please try again or see staff.',
+          occupancy: 0,
+          member: null,
+        };
       }
       // Visual and haptic fire together, on the event that caused them.
       setResult(outcome);
       Haptics.notificationAsync(HAPTIC[outcome.status]).catch(() => {});
       if (resultTimer.current) clearTimeout(resultTimer.current);
-      resultTimer.current = setTimeout(() => {
-        setResult(null);
-        busy.current = false;
-      }, RESULT_MS);
+      resultTimer.current = setTimeout(
+        () => {
+          setResult(null);
+          busy.current = false;
+        },
+        outcome.member ? RESULT_WITH_PHOTO_MS : RESULT_MS,
+      );
     },
     [repo],
   );
@@ -91,9 +140,9 @@ export default function KioskScreen() {
   );
 
   const submitManual = () => {
-    submit({ type: 'manual', bannerId });
+    if (!staffPin) return;
+    submit({ type: 'manual', bannerId }, { staffPin });
     setBannerId('');
-    setManualOpen(false);
   };
 
   const crowd = occupancy ? crowdLevel(occupancy.count, occupancy.capacity) : null;
@@ -154,8 +203,53 @@ export default function KioskScreen() {
         )}
 
         <Material dark kind="thick" style={styles.panel}>
-          {manualOpen ? (
+          {manualOpen && !staffPin ? (
             <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
+              <ThemedText type="subheadline" style={styles.secondaryOnDark}>
+                Banner ID entry is for staff. Enter the staff PIN to unlock it.
+              </ThemedText>
+              <TextInput
+                value={pinDraft}
+                onChangeText={(t) => {
+                  setPinDraft(t.replace(/\D/g, '').slice(0, 8));
+                  setPinError(null);
+                }}
+                placeholder="Staff PIN"
+                placeholderTextColor="rgba(255,255,255,0.45)"
+                keyboardType="number-pad"
+                secureTextEntry
+                autoFocus
+                accessibilityLabel="Staff PIN"
+                style={styles.input}
+                onSubmitEditing={unlockManual}
+              />
+              {pinError && (
+                <ThemedText type="footnote" style={{ color: '#FF9F0A', textAlign: 'center' }} accessibilityLiveRegion="polite">
+                  {pinError}
+                </ThemedText>
+              )}
+              {repo.mode === 'demo' && (
+                <ThemedText type="caption" style={styles.secondaryOnDark}>
+                  Demo only: the PIN is {DEMO_STAFF_PIN} (EXPO_PUBLIC_DEMO_STAFF_PIN). It is not a secret.
+                </ThemedText>
+              )}
+              <View style={styles.manualButtons}>
+                <View style={{ flex: 1 }}>
+                  <Button label="Cancel" variant="plain" onPress={lockManual} />
+                </View>
+                <View style={{ flex: 2 }}>
+                  <Button label="Unlock" variant="gold" disabled={pinDraft.length < 4} onPress={unlockManual} />
+                </View>
+              </View>
+            </Animated.View>
+          ) : manualOpen ? (
+            <Animated.View entering={FadeIn.duration(180)} style={{ gap: Spacing.two }}>
+              <View style={styles.staffBadge}>
+                <Icon name={{ ios: 'lock.open.fill', android: 'lock_open', web: 'lock_open' }} size={14} color={Brand.gold} />
+                <ThemedText type="footnote" style={{ color: Brand.gold, fontWeight: 600 }}>
+                  Staff mode · locks after 2 minutes
+                </ThemedText>
+              </View>
               <TextInput
                 value={bannerId}
                 onChangeText={(t) => setBannerId(t.replace(/\D/g, '').slice(0, 9))}
@@ -169,7 +263,7 @@ export default function KioskScreen() {
               />
               <View style={styles.manualButtons}>
                 <View style={{ flex: 1 }}>
-                  <Button label="Cancel" variant="plain" onPress={() => setManualOpen(false)} />
+                  <Button label="Lock" variant="plain" onPress={lockManual} />
                 </View>
                 <View style={{ flex: 2 }}>
                   <Button label="Check In" variant="gold" disabled={bannerId.length !== 9} onPress={submitManual} />
@@ -178,9 +272,9 @@ export default function KioskScreen() {
             </Animated.View>
           ) : (
             <PressableScale accessibilityRole="button" onPress={() => setManualOpen(true)} style={styles.manualLink}>
-              <Icon name={{ ios: 'keyboard', android: 'keyboard', web: 'keyboard' }} size={18} color={Brand.gold} />
+              <Icon name={{ ios: 'lock.fill', android: 'lock', web: 'lock' }} size={18} color={Brand.gold} />
               <ThemedText type="headline" style={{ color: Brand.gold }}>
-                Enter Banner ID
+                Staff: Enter Banner ID
               </ThemedText>
             </PressableScale>
           )}
@@ -196,7 +290,11 @@ export default function KioskScreen() {
           accessibilityLiveRegion="assertive"
           accessible
           accessibilityLabel={`${result.title}. ${result.message}`}>
-          <Icon name={RESULT_STYLE[result.status].icon} size={112} color={Brand.white} />
+          {result.member ? (
+            <MemberPhoto member={result.member} status={result.status} />
+          ) : (
+            <Icon name={RESULT_STYLE[result.status].icon} size={112} color={Brand.white} />
+          )}
           <ThemedText type="largeTitle" style={[styles.onDark, styles.resultTitle]}>
             {result.title}
           </ThemedText>
@@ -204,6 +302,40 @@ export default function KioskScreen() {
             {result.message}
           </ThemedText>
         </Animated.View>
+      )}
+    </View>
+  );
+}
+
+/**
+ * The member's photo, large, so the desk attendant can match the face to the
+ * person scanning (S-06). This is the only defence against a borrowed or
+ * copied card, whose barcode is a fixed ID. Without a photo on file (always,
+ * in the demo) it shows an initial so the layout stays the same.
+ */
+function MemberPhoto({ member, status }: { member: NonNullable<ScanOutcome['member']>; status: ScanOutcome['status'] }) {
+  const initial = member.firstName.trim().charAt(0).toUpperCase() || '?';
+  return (
+    <View style={styles.photoWrap}>
+      {member.photoUrl ? (
+        <Image
+          source={member.photoUrl}
+          style={styles.photo}
+          contentFit="cover"
+          accessibilityLabel={`Photo on file for ${member.firstName}`}
+        />
+      ) : (
+        <View style={[styles.photo, styles.initials]} accessibilityLabel={`No photo on file for ${member.firstName}`}>
+          <ThemedText style={styles.initialsText}>{initial}</ThemedText>
+        </View>
+      )}
+      <View style={[styles.photoBadge, { backgroundColor: RESULT_STYLE[status].color }]}>
+        <Icon name={RESULT_STYLE[status].icon} size={40} color={Brand.white} />
+      </View>
+      {!member.photoUrl && (
+        <ThemedText type="footnote" style={[styles.secondaryOnDark, { marginTop: Spacing.two }]}>
+          No photo on file · check ID
+        </ThemedText>
       )}
     </View>
   );
@@ -222,7 +354,7 @@ function Viewfinder() {
 }
 
 /** Demo-only shortcuts so the flow can be shown on a simulator with no camera. */
-function DemoScanPanel({ onScan }: { onScan: (input: ScanInput) => void }) {
+function DemoScanPanel({ onScan }: { onScan: (input: ScanInput, auth?: ScanAuth) => void }) {
   const { repo } = useSession();
   const [students, setStudents] = useState<Member[]>([]);
   useEffect(() => {
@@ -309,6 +441,23 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
     paddingHorizontal: 14,
     minHeight: 36,
+    justifyContent: 'center',
+  },
+  staffBadge: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  photoWrap: { alignItems: 'center' },
+  photo: { width: 220, height: 220, borderRadius: 110, borderWidth: 6, borderColor: Brand.white },
+  initials: { backgroundColor: 'rgba(0,0,0,0.22)', alignItems: 'center', justifyContent: 'center' },
+  initialsText: { color: Brand.white, fontSize: 104, lineHeight: 120, fontWeight: 700 },
+  photoBadge: {
+    position: 'absolute',
+    top: 160,
+    left: 160,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 4,
+    borderColor: Brand.white,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   result: { alignItems: 'center', justifyContent: 'center', padding: Spacing.five, gap: Spacing.three },

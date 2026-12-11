@@ -1,6 +1,8 @@
 import { createQrToken, QR_WINDOW_SECONDS } from '@/lib/qr-token';
 
-import { DemoGymRepo } from '../demo-repo';
+import { DEMO_STAFF_PIN, DemoGymRepo } from '../demo-repo';
+
+const STAFF = { staffPin: DEMO_STAFF_PIN };
 
 const START = Date.UTC(2026, 11, 8, 15, 0, 0);
 
@@ -41,8 +43,8 @@ describe('DemoGymRepo scan-in', () => {
   it('flags an immediate rescan as a duplicate without changing the count', async () => {
     const { repo } = setup();
     const [jordan] = await repo.listDemoStudents();
-    await repo.processScan({ type: 'manual', bannerId: jordan.bannerId });
-    const again = await repo.processScan({ type: 'manual', bannerId: jordan.bannerId });
+    await repo.processScan({ type: 'manual', bannerId: jordan.bannerId }, STAFF);
+    const again = await repo.processScan({ type: 'manual', bannerId: jordan.bannerId }, STAFF);
     expect(again).toMatchObject({ status: 'duplicate', occupancy: 11 });
   });
 
@@ -58,7 +60,7 @@ describe('DemoGymRepo scan-in', () => {
   it('denies an expired membership', async () => {
     const { repo } = setup();
     const [, , morgan] = await repo.listDemoStudents();
-    const outcome = await repo.processScan({ type: 'manual', bannerId: morgan.bannerId });
+    const outcome = await repo.processScan({ type: 'manual', bannerId: morgan.bannerId }, STAFF);
     expect(outcome).toMatchObject({ status: 'denied', message: expect.stringContaining('expired') });
   });
 
@@ -66,14 +68,117 @@ describe('DemoGymRepo scan-in', () => {
     const { repo } = setup();
     expect(await repo.processScan({ type: 'barcode', data: '999999999', barcodeType: 'code128' })).toMatchObject({ status: 'denied' });
     expect(await repo.processScan({ type: 'barcode', data: 'https://example.com', barcodeType: 'qr' })).toMatchObject({ status: 'denied' });
-    expect(await repo.processScan({ type: 'manual', bannerId: '12' })).toMatchObject({ status: 'denied' });
+    expect(await repo.processScan({ type: 'manual', bannerId: '12' }, STAFF)).toMatchObject({ status: 'denied' });
   });
 
   it('denies check-in while the gym is closed', async () => {
     const { repo } = setup(false);
     const [jordan] = await repo.listDemoStudents();
-    const outcome = await repo.processScan({ type: 'manual', bannerId: jordan.bannerId });
+    const outcome = await repo.processScan({ type: 'manual', bannerId: jordan.bannerId }, STAFF);
     expect(outcome).toMatchObject({ status: 'denied', message: 'The gym is closed right now.' });
+  });
+});
+
+describe('DemoGymRepo scan hardening', () => {
+  const qr = async (repo: DemoGymRepo, memberId: string, nowMs: number) => ({
+    type: 'barcode' as const,
+    data: await appCode(repo, memberId, nowMs),
+    barcodeType: 'qr',
+  });
+
+  it('accepts an app code once and rejects the same code again as code_used (S-05)', async () => {
+    const { repo, advance, now } = setup();
+    const [jordan] = await repo.listDemoStudents();
+    const scan = await qr(repo, jordan.id, now());
+    expect(await repo.processScan(scan)).toMatchObject({ status: 'checked_in' });
+
+    advance(10_000); // same 30 s window, e.g. someone who photographed the screen
+    const replay = await repo.processScan(scan);
+    expect(replay).toMatchObject({ status: 'denied', member: null, message: expect.stringContaining('already scanned') });
+  });
+
+  it('rejects an older window once a newer one was accepted', async () => {
+    const { repo, now } = setup();
+    const [jordan] = await repo.listDemoStudents();
+    const older = await qr(repo, jordan.id, now());
+    const newer = await qr(repo, jordan.id, now() + QR_WINDOW_SECONDS * 1000); // within skew
+    expect(await repo.processScan(newer)).toMatchObject({ status: 'checked_in' });
+    expect(await repo.processScan(older)).toMatchObject({ status: 'denied', message: expect.stringContaining('already scanned') });
+  });
+
+  it('lets the next window through after a code was used', async () => {
+    const { repo, advance, now } = setup();
+    const [jordan] = await repo.listDemoStudents();
+    await repo.processScan(await qr(repo, jordan.id, now()));
+    advance(45 * 60_000);
+    expect(await repo.processScan(await qr(repo, jordan.id, now()))).toMatchObject({ status: 'checked_out' });
+  });
+
+  it('refuses Banner ID entry without the staff PIN (S-03)', async () => {
+    const { repo } = setup();
+    const [jordan] = await repo.listDemoStudents();
+    const noPin = await repo.processScan({ type: 'manual', bannerId: jordan.bannerId });
+    expect(noPin).toMatchObject({ status: 'denied', title: 'Staff only', member: null });
+    const wrongPin = await repo.processScan({ type: 'manual', bannerId: jordan.bannerId }, { staffPin: '0000' });
+    expect(wrongPin).toMatchObject({ status: 'denied', title: 'Staff only' });
+    expect(await repo.getOpenVisit(jordan.id)).toBeNull();
+  });
+
+  it('unlocks manual entry only with the right PIN, and limits guesses', async () => {
+    const { repo } = setup();
+    expect(await repo.unlockManualEntry('0000')).toBe(false);
+    expect(await repo.unlockManualEntry(DEMO_STAFF_PIN)).toBe(true);
+    for (let i = 0; i < 5; i++) await repo.unlockManualEntry('1111');
+    expect(await repo.unlockManualEntry(DEMO_STAFF_PIN)).toBe(false); // locked out for the minute
+  });
+
+  it('answers an unknown and a malformed Banner ID identically', async () => {
+    const { repo } = setup();
+    const unknown = await repo.processScan({ type: 'manual', bannerId: '950999999' }, STAFF);
+    const malformed = await repo.processScan({ type: 'manual', bannerId: 'abc' }, STAFF);
+    expect(unknown).toEqual(malformed);
+  });
+
+  it('allows 5 manual entries a minute, then returns a retry time (S-04)', async () => {
+    const { repo, advance } = setup();
+    for (let i = 0; i < 5; i++) {
+      expect(await repo.processScan({ type: 'manual', bannerId: `95000000${i}` }, STAFF)).not.toHaveProperty('retryAfterSeconds');
+    }
+    advance(20_000);
+    const blocked = await repo.processScan({ type: 'manual', bannerId: '950000009' }, STAFF);
+    expect(blocked).toMatchObject({ status: 'denied', title: 'Too many scans', retryAfterSeconds: 40 });
+
+    advance(40_000);
+    expect(await repo.processScan({ type: 'manual', bannerId: '950000009' }, STAFF)).not.toHaveProperty('retryAfterSeconds');
+  });
+
+  it('allows 60 scans a minute per kiosk', async () => {
+    const { repo } = setup();
+    const card = { type: 'barcode' as const, data: '999999999', barcodeType: 'code39' };
+    for (let i = 0; i < 60; i++) expect(await repo.processScan(card)).not.toHaveProperty('retryAfterSeconds');
+    expect(await repo.processScan(card)).toMatchObject({ title: 'Too many scans', retryAfterSeconds: 60 });
+  });
+
+  it('invalidates codes drawn with the old secret after rotation (S-11)', async () => {
+    const { repo, now } = setup();
+    const [jordan] = await repo.listDemoStudents();
+    const before = await repo.getQrSecret(jordan.id);
+    const old = await qr(repo, jordan.id, now());
+
+    await repo.rotateQrSecret(jordan.id);
+    expect(await repo.getQrSecret(jordan.id)).not.toBe(before);
+    expect(await repo.processScan(old)).toMatchObject({ status: 'denied', message: expect.stringContaining('Invalid code') });
+    expect(await repo.processScan(await qr(repo, jordan.id, now()))).toMatchObject({ status: 'checked_in' });
+  });
+
+  it('returns only the first name and photo with a successful or duplicate scan (S-06)', async () => {
+    const { repo } = setup();
+    const [, taylor] = await repo.listDemoStudents();
+    const card = { type: 'barcode' as const, data: taylor.cardBarcode, barcodeType: 'code39' };
+    const first = await repo.processScan(card);
+    expect(first.member).toEqual({ firstName: 'Taylor', photoUrl: null });
+    expect(JSON.stringify(first)).not.toContain(taylor.lastName);
+    expect((await repo.processScan(card)).member).toEqual({ firstName: 'Taylor', photoUrl: null });
   });
 });
 

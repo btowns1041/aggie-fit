@@ -8,7 +8,14 @@ export const DOUBLE_SCAN_SECONDS = 60;
 
 export type MemberStatus = 'active' | 'suspended' | 'expired';
 
-export type DenyReason = 'not_found' | 'suspended' | 'expired' | 'gym_closed' | 'code_expired' | 'invalid_code';
+export type DenyReason =
+  | 'not_found'
+  | 'suspended'
+  | 'expired'
+  | 'gym_closed'
+  | 'code_expired'
+  | 'code_used'
+  | 'invalid_code';
 
 export type CheckInDecision =
   | { action: 'check_in'; closeStaleVisit: boolean }
@@ -48,5 +55,6 @@ export const DENY_MESSAGES: Record<DenyReason, string> = {
   expired: 'Membership expired. Please see the front desk.',
   gym_closed: 'The gym is closed right now.',
   code_expired: 'This code has expired. Refresh your card in the app.',
+  code_used: 'This code was already scanned. Wait for a new code on your card, then scan again.',
   invalid_code: 'Invalid code. Please open your card in the app.',
 };
