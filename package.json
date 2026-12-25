@@ -67,5 +67,10 @@
     "modulePathIgnorePatterns": [
       "<rootDir>/.claude/"
     ]
+  },
+  "overrides": {
+    "react-native-svg": {
+      "css-select": "^7.0.0"
+    }
   }
 }
