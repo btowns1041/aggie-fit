@@ -44,7 +44,8 @@ const DEMO_WAITLIST_MS = 8_000;
 /** One repo per app run. Demo mode never creates a Supabase client. */
 export function createRepo(config: ReadyConfig): GymRepo {
   return config.mode === 'demo'
-    ? new DemoGymRepo({ simulateWaitlistMs: DEMO_WAITLIST_MS })
+    ? // Always open: the demo has to work at night, on weekends and over breaks.
+      new DemoGymRepo({ simulateWaitlistMs: DEMO_WAITLIST_MS, gymOpen: () => true })
     : new SupabaseGymRepo(createSupabaseClient(config.url, config.anonKey));
 }
 

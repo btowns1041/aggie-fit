@@ -19,12 +19,12 @@ import type { Member, ScanAuth } from '@/data/types';
 import { crowdLevel } from '@/lib/occupancy';
 import type { ScanInput, ScanOutcome } from '@/lib/process-scan';
 import { createQrToken } from '@/lib/qr-token';
+import { isRepeatScan, type LastScan } from '@/lib/repeat-scan';
 import { SCANNABLE_TYPES } from '@/lib/scan';
 
 const RESULT_MS = 2500;
 /** Longer when a face is on screen, so staff have time to compare it. */
 const RESULT_WITH_PHOTO_MS = 4000;
-const SAME_CODE_COOLDOWN_MS = 4000;
 /** Banner ID entry re-locks itself this long after a staff member unlocks it. */
 const STAFF_UNLOCK_MS = 2 * 60_000;
 
@@ -62,7 +62,7 @@ export default function KioskScreen() {
   const [exitError, setExitError] = useState<string | null>(null);
   const [exitChecking, setExitChecking] = useState(false);
   const busy = useRef(false);
-  const lastScan = useRef<{ data: string; at: number } | null>(null);
+  const lastScan = useRef<LastScan | null>(null);
   const resultTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -158,6 +158,8 @@ export default function KioskScreen() {
     async (input: ScanInput, auth?: ScanAuth) => {
       if (busy.current) return;
       busy.current = true;
+      const scan: LastScan | null = input.type === 'barcode' ? { data: input.data, seenAt: Date.now(), accepted: false } : null;
+      lastScan.current = scan;
       let outcome: ScanOutcome;
       try {
         outcome = await repo.processScan(input, auth);
@@ -171,6 +173,7 @@ export default function KioskScreen() {
           member: null,
         };
       }
+      const accepted = outcome.status !== 'denied';
       // Visual and haptic fire together, on the event that caused them.
       setResult(outcome);
       Haptics.notificationAsync(HAPTIC[outcome.status]).catch(() => {});
@@ -178,6 +181,8 @@ export default function KioskScreen() {
       resultTimer.current = setTimeout(
         () => {
           setResult(null);
+          // The camera was paused behind the result, so the code may still be in view.
+          if (scan) lastScan.current = { ...scan, seenAt: Date.now(), accepted };
           busy.current = false;
         },
         outcome.member ? RESULT_WITH_PHOTO_MS : RESULT_MS,
@@ -188,10 +193,14 @@ export default function KioskScreen() {
 
   const onBarcodeScanned = useCallback(
     ({ data, type }: BarcodeScanningResult) => {
+      if (busy.current) return;
       const now = Date.now();
       // The camera fires continuously while a code is in view; ignore repeats.
-      if (lastScan.current && lastScan.current.data === data && now - lastScan.current.at < SAME_CODE_COOLDOWN_MS) return;
-      lastScan.current = { data, at: now };
+      const last = lastScan.current;
+      if (last && isRepeatScan(last, data, now)) {
+        lastScan.current = { ...last, seenAt: now };
+        return;
+      }
       submit({ type: 'barcode', data, barcodeType: type });
     },
     [submit],
