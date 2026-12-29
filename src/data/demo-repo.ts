@@ -9,7 +9,7 @@ import {
   type ClassSession,
 } from '@/lib/booking';
 import { busyTimes, type BusyHour } from '@/lib/busy-times';
-import { isGymOpen, toCampusTime } from '@/lib/hours';
+import { campusLocalToMs, gymStatusText, isGymOpen, toCampusTime } from '@/lib/hours';
 import { MembershipInactiveError } from '@/lib/membership';
 import { countOccupancy } from '@/lib/occupancy';
 import {
@@ -44,6 +44,7 @@ import {
   buildDemoMembers,
   buildDemoPastClasses,
   buildDemoSchedule,
+  DEMO_ATTENDANCE,
   DEMO_STAFF,
   demoQrSecret,
   seededRandom,
@@ -83,11 +84,26 @@ export class FixedWindowLimiter {
   }
 }
 
+/**
+ * Today's hours line in demo mode. The demo gym never closes, so scanning can
+ * be shown at any time; outside the real hours this says so instead of
+ * showing "Closed" next to a full crowd meter.
+ */
+export function demoGymStatus(nowMs: number): ReturnType<typeof gymStatusText> {
+  const real = gymStatusText(nowMs);
+  return real.open ? real : { open: true, text: 'Open for the demo', label: 'Demo' };
+}
+
+/** A simulated person inside: they leave at `leavesAt` and someone else arrives. */
+type CrowdSpot = { visit: Visit; leavesAt: number };
+
+const MINUTE_MS = 60_000;
+
 type Options = {
   clock?: () => number;
-  /** Whether the gym counts as open. Defaults to the real NCAT hours; the demo can override it. */
+  /** Whether the gym counts as open. Defaults to the real NCAT hours; the app's demo mode is always open. */
   gymOpen?: (nowMs: number) => boolean;
-  /** How many people are already inside when the demo starts. */
+  /** How many simulated people are inside. Held steady: when one leaves, another arrives. */
   initialCrowd?: number;
   /** Generate four weeks of past visits for the busy-times chart. */
   withHistory?: boolean;
@@ -118,6 +134,12 @@ export class DemoGymRepo implements GymRepo {
   private readonly gymOpen: (nowMs: number) => boolean;
   private nextVisitId = 1;
   private readonly busyCache = new Map<number, BusyHour[]>();
+  private readonly crowd: CrowdSpot[] = [];
+  private readonly crowdRand = seededRandom(11);
+  private nextArrival = 0;
+  private readonly withClasses: boolean;
+  /** The campus date the schedule and caches were last built for. */
+  private currentDate: string;
   private readonly sessions: ClassSession[] = [];
   private readonly bookings: Booking[] = [];
   private nextBookingId = 1;
@@ -148,6 +170,8 @@ export class DemoGymRepo implements GymRepo {
     this.gymOpen = gymOpen;
     this.members = buildDemoMembers();
     const today = toCampusTime(clock()).date;
+    this.currentDate = today;
+    this.withClasses = withClasses;
     if (withHistory) {
       this.visits.push(...buildDemoHistory(this.members, today));
       this.denials.push(...buildDemoDenials(today));
@@ -169,14 +193,83 @@ export class DemoGymRepo implements GymRepo {
     const now = this.clock();
     // Skip the three personas so they start checked out.
     for (const member of this.members.slice(3, 3 + count)) {
-      this.visits.push({
+      const visit: Visit = {
         id: `v${this.nextVisitId++}`,
         memberId: member.id,
-        checkedInAt: now - Math.floor(5 + rand() * 85) * 60_000,
+        checkedInAt: now - Math.floor(5 + rand() * 85) * MINUTE_MS,
         checkedOutAt: null,
         method: rand() < 0.6 ? 'app' : 'card',
-      });
+      };
+      this.visits.push(visit);
+      this.crowd.push({ visit, leavesAt: now + Math.floor(10 + this.crowdRand() * 60) * MINUTE_MS });
     }
+    this.nextArrival = 3 + count;
+  }
+
+  /** Brings the simulated gym up to `now`. Called before anything reads or changes state. */
+  private advanceTo(now: number) {
+    this.refreshCrowd(now);
+    const today = toCampusTime(now).date;
+    if (today !== this.currentDate) this.startDay(today, now);
+  }
+
+  /** Swaps people whose visit is over for new arrivals, so the crowd never drains. */
+  private refreshCrowd(now: number) {
+    if (!this.crowd.some((spot) => spot.leavesAt <= now)) return;
+    const inside = new Set(this.visits.filter((v) => v.checkedOutAt === null).map((v) => v.memberId));
+    for (const spot of this.crowd) {
+      while (spot.leavesAt <= now) {
+        // Someone may already have scanned this person out at the kiosk.
+        if (spot.visit.checkedOutAt === null) {
+          spot.visit.checkedOutAt = spot.leavesAt;
+          inside.delete(spot.visit.memberId);
+        }
+        const member = this.nextArriving(inside);
+        inside.add(member.id);
+        spot.visit = {
+          id: `v${this.nextVisitId++}`,
+          memberId: member.id,
+          checkedInAt: spot.leavesAt,
+          checkedOutAt: null,
+          method: this.crowdRand() < 0.6 ? 'app' : 'card',
+        };
+        this.visits.push(spot.visit);
+        spot.leavesAt += Math.floor(40 + this.crowdRand() * 60) * MINUTE_MS; // 40–100 min
+      }
+    }
+  }
+
+  /** The next active member who isn't inside, never one of the three personas. */
+  private nextArriving(inside: Set<string>): Member {
+    for (;;) {
+      const member = this.members[3 + (this.nextArrival++ % (this.members.length - 3))];
+      if (member.status === 'active' && !inside.has(member.id)) return member;
+    }
+  }
+
+  /** A new campus day: extend the timetable and drop yesterday's cached averages. */
+  private startDay(today: string, now: number) {
+    this.currentDate = today;
+    this.busyCache.clear();
+    if (!this.withClasses) return;
+
+    // Most booked students showed up to the classes that have now finished.
+    const midnight = campusLocalToMs(today, 0);
+    const finished = new Set(this.sessions.filter((s) => s.endsAt <= midnight).map((s) => s.id));
+    const personas = new Set(this.members.slice(0, 3).map((m) => m.id));
+    for (const b of this.bookings) {
+      if (b.status !== 'booked' || !finished.has(b.sessionId) || personas.has(b.memberId)) continue;
+      if (this.crowdRand() < DEMO_ATTENDANCE) b.status = 'attended';
+    }
+
+    const known = new Set(this.sessions.map((s) => s.id));
+    const added = buildDemoSchedule(today).filter((s) => !known.has(s.id));
+    this.sessions.push(...added);
+    this.sessions.sort((a, b) => a.startsAt - b.startsAt);
+    const seed = Number(today.replaceAll('-', ''));
+    this.bookings.push(
+      ...buildDemoBookings(this.members, added, now, seed).map((b) => ({ ...b, id: `${today}-${b.id}` })),
+    );
   }
 
   private openVisitFor(memberId: string): Visit | undefined {
@@ -250,17 +343,21 @@ export class DemoGymRepo implements GymRepo {
   }
 
   async getOpenVisit(memberId: string) {
+    this.advanceTo(this.clock());
     const visit = this.openVisitFor(memberId);
     if (!visit || countOccupancy([visit], this.clock()) === 0) return null; // stale = auto checked out
     return { ...visit };
   }
 
   async getOccupancy(): Promise<Occupancy> {
-    return { count: countOccupancy(this.visits, this.clock()), capacity: DEMO_CAPACITY };
+    const now = this.clock();
+    this.advanceTo(now);
+    return { count: countOccupancy(this.visits, now), capacity: DEMO_CAPACITY };
   }
 
   async getBusyTimes(weekday: number): Promise<BusyHour[]> {
-    // History doesn't change while the app runs, and today is excluded, so cache per weekday.
+    this.advanceTo(this.clock());
+    // Today is excluded, so the answer only changes at midnight, when startDay() clears this.
     let result = this.busyCache.get(weekday);
     if (!result) {
       result = busyTimes(this.visits, weekday, toCampusTime(this.clock()).date);
@@ -271,6 +368,7 @@ export class DemoGymRepo implements GymRepo {
 
   async processScan(input: ScanInput, auth: ScanAuth = {}): Promise<ScanOutcome> {
     const now = this.clock();
+    this.advanceTo(now);
     const occupancy = () => countOccupancy(this.visits, now);
 
     // Same order as the Edge Function: every scan counts, then staff-only
@@ -327,6 +425,7 @@ export class DemoGymRepo implements GymRepo {
   }
 
   async getSchedule(date: string, memberId: string | null): Promise<ScheduledClass[]> {
+    this.advanceTo(this.clock());
     return this.sessions
       .filter((s) => toCampusTime(s.startsAt).date === date)
       .map((s) => this.view(s, memberId));
@@ -334,6 +433,7 @@ export class DemoGymRepo implements GymRepo {
 
   async getMyClasses(memberId: string): Promise<ScheduledClass[]> {
     const now = this.clock();
+    this.advanceTo(now);
     const mine = new Set(
       this.bookings
         .filter((b) => b.memberId === memberId && (b.status === 'booked' || b.status === 'waitlisted'))
@@ -447,6 +547,7 @@ export class DemoGymRepo implements GymRepo {
 
   async getStaffOverview(): Promise<StaffOverview> {
     const now = this.clock();
+    this.advanceTo(now);
     return summarizeStaffStats({
       ...aggregateCheckIns(this.visits, now),
       classes: aggregateClasses(
@@ -463,6 +564,7 @@ export class DemoGymRepo implements GymRepo {
     const parsed = parseMemberQuery(query);
     if (!parsed) return [];
     const now = this.clock();
+    this.advanceTo(now);
     return this.members
       .filter((m) => matchesMemberQuery(m, parsed))
       .sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName))

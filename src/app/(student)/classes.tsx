@@ -10,6 +10,7 @@ import { Brand, Radius, Spacing } from '@/constants/theme';
 import { useMyClasses, useSchedule, useSession } from '@/data/repo-context';
 import type { ClassPromotion, ScheduledClass } from '@/data/types';
 import { useClassReminders, type ClassReminders } from '@/hooks/use-class-reminders';
+import { useNow } from '@/hooks/use-now';
 import { useTheme } from '@/hooks/use-theme';
 import { MAX_WAITLIST, spotsLabel } from '@/lib/booking';
 import { leadLabel, REMINDER_LEAD_MS } from '@/lib/class-reminders';
@@ -29,15 +30,6 @@ const dayTimeFormat = new Intl.DateTimeFormat('en-US', {
 const longDateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
 const longDate = (date: string) => longDateFormat.format(new Date(`${date}T12:00:00Z`));
 
-function useNow(intervalMs = 30_000) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
-
 const haptic = (type: Haptics.NotificationFeedbackType) => {
   if (Platform.OS !== 'web') Haptics.notificationAsync(type).catch(() => {});
 };
@@ -56,8 +48,10 @@ export default function ClassesScreen() {
   const { repo, member } = useSession();
   const theme = useTheme();
   const now = useNow();
-  const [today] = useState(() => toCampusTime(Date.now()).date);
-  const [date, setDate] = useState(today);
+  const today = toCampusTime(now).date;
+  // null = follow today. A picked day that has passed falls back to today too.
+  const [picked, setPicked] = useState<string | null>(null);
+  const date = picked !== null && picked > today ? picked : today;
   const schedule = useSchedule(date, member?.id ?? null);
   const mine = useMyClasses(member?.id);
   const [pending, setPending] = useState<string | null>(null);
@@ -155,7 +149,7 @@ export default function ClassesScreen() {
               accessibilityRole="tab"
               accessibilityLabel={d === today ? `Today, ${longDate(d)}` : longDate(d)}
               accessibilityState={{ selected }}
-              onPress={() => setDate(d)}
+              onPress={() => setPicked(d)}
               style={[styles.day, selected && [styles.daySelected, { backgroundColor: theme.backgroundElement }]]}>
               <ThemedText type="caption" themeColor={selected ? 'tint' : 'textSecondary'} style={{ fontWeight: 600 }}>
                 {d === today ? 'Today' : WEEKDAY_SHORT[weekdayOf(d)]}
@@ -212,7 +206,7 @@ export default function ClassesScreen() {
               title={c.name}
               subtitle={`${dayTimeFormat.format(c.startsAt)} · ${c.room}`}
               trailing={<StatusPill session={c} />}
-              onPress={() => setDate(toCampusTime(c.startsAt).date)}
+              onPress={() => setPicked(toCampusTime(c.startsAt).date)}
               accessibilityLabel={`${c.name}, ${dayTimeFormat.format(c.startsAt)}. ${
                 c.mine?.status === 'booked' ? 'Booked' : c.mine?.position ? `Waitlist number ${c.mine.position}` : 'Waitlisted'
               }. Show that day.`}

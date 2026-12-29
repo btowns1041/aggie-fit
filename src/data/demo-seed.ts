@@ -237,7 +237,7 @@ export function buildDemoBookings(members: Member[], sessions: ClassSession[], n
 }
 
 /** Share of booked students who show up to a past demo class. */
-const DEMO_ATTENDANCE = 0.82;
+export const DEMO_ATTENDANCE = 0.82;
 
 /**
  * The four weeks of classes before `today`, with bookings: booked spots that

@@ -1,5 +1,4 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { BusyTimesChart } from '@/components/busy-times-chart';
@@ -8,18 +7,11 @@ import { PressableScale } from '@/components/motion';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Icon, IconTile, ListRow, Screen, Section, SectionBody } from '@/components/ui';
 import { Brand, Radius, Spacing } from '@/constants/theme';
+import { demoGymStatus } from '@/data/demo-repo';
 import { useMyClasses, useOccupancy, useOpenVisit, useSession } from '@/data/repo-context';
+import { useNow } from '@/hooks/use-now';
 import { useTheme } from '@/hooks/use-theme';
 import { campusDateLabel, gymStatusText } from '@/lib/hours';
-
-function useNow(intervalMs = 30_000) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
 
 const upNextFormat = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -34,14 +26,14 @@ function duration(ms: number) {
 }
 
 export default function TodayScreen() {
-  const { member, signOut } = useSession();
+  const { repo, member, signOut } = useSession();
   const theme = useTheme();
   const occupancy = useOccupancy();
   const visit = useOpenVisit(member?.id);
   const myClasses = useMyClasses(member?.id);
   const nextClass = myClasses?.[0];
   const now = useNow();
-  const status = gymStatusText(now);
+  const status = repo.mode === 'demo' ? demoGymStatus(now) : gymStatusText(now);
 
   if (!member) return null;
 

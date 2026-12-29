@@ -12,6 +12,7 @@ import { Springs } from '@/components/motion';
 import { ThemedText } from '@/components/themed-text';
 import { Button, Section, SectionBody } from '@/components/ui';
 import { useSession } from '@/data/repo-context';
+import { useNow } from '@/hooks/use-now';
 import { useTheme } from '@/hooks/use-theme';
 import { compareToUsual, longHour, shortHour, type BusyHour } from '@/lib/busy-times';
 import { toCampusTime } from '@/lib/hours';
@@ -42,8 +43,10 @@ type Props = { liveCount: number | null };
 export function BusyTimesChart({ liveCount }: Props) {
   const { repo } = useSession();
   const theme = useTheme();
-  const [now] = useState(() => toCampusTime(Date.now()));
-  const [weekday, setWeekday] = useState(now.weekday);
+  const now = toCampusTime(useNow());
+  // null = follow today, so the chart moves on at midnight.
+  const [picked, setPicked] = useState<number | null>(null);
+  const weekday = picked ?? now.weekday;
   const [data, setData] = useState<BusyHour[] | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [showList, setShowList] = useState(false);
@@ -93,7 +96,7 @@ export function BusyTimesChart({ liveCount }: Props) {
                 accessibilityLabel={day.long}
                 accessibilityState={{ selected: isSelected }}
                 onPress={() => {
-                  setWeekday(i);
+                  setPicked(i === now.weekday ? null : i);
                   setSelected(null);
                 }}
                 style={[styles.segment, isSelected && [styles.segmentSelected, { backgroundColor: theme.backgroundElement }]]}>
